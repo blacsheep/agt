@@ -161,3 +161,54 @@ fn four_notifications_yield_next_opportunity_to_runnable_work() {
     crate::work::queue::order(&reopened.connection, &mut tasks, now_ms()).unwrap();
     assert!(!tasks[0].work_notification);
 }
+
+#[test]
+fn turning_queue_triage_off_keeps_fifo_without_a_model_call() {
+    struct Execute(usize);
+    impl ModelClient for Execute {
+        fn complete(
+            &mut self,
+            _: &ResolvedAgent,
+            _: &[Value],
+            tools: &[Value],
+        ) -> crate::Result<Value> {
+            self.0 += 1;
+            assert!(
+                tools
+                    .iter()
+                    .all(|t| t["function"]["name"] != "queue_decision"),
+                "triage is off"
+            );
+            Ok(json!({"role":"assistant","content":"done"}))
+        }
+    }
+    let (home, mut s, chat, a) = setup();
+    let mut config = agt_config::RuntimeConfig::load(home.path()).unwrap();
+    config.scheduler.queue_triage = false;
+    config.save(home.path()).unwrap();
+    let source = s
+        .store
+        .tasks()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.work_id.is_none())
+        .unwrap()
+        .message;
+    let manager = TaskControl::local(
+        home.path(),
+        Actor {
+            principal: PrincipalId::new("user"),
+            role: Role::Manager,
+            automated_depth: None,
+        },
+    );
+    manager.call("task_request",json!({"assignee":"a","conversation":chat,"source_message":source,"input":"second","request_key":"B"})).unwrap();
+    crate::work::reconcile(home.path()).unwrap();
+    s.scan().unwrap();
+    let task = claim_work(&mut s, &a);
+    let mut model = Execute(0);
+    execute(home.path(), task, &mut model, &CancellationToken::new()).unwrap();
+    assert_eq!(model.0, 1, "the first task runs at once");
+    let item = WorkLedger::open(home.path()).unwrap().get(&a).unwrap();
+    assert!(item.triage.is_none(), "no triage decision is recorded");
+}
