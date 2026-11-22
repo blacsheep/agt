@@ -57,7 +57,7 @@ impl Runtime<'_> {
                 if !matches!(
                     self.store
                         .checkpoint(item.resume_from.as_deref().unwrap())?,
-                    crate::work::wait::Checkpoint::Codex { .. }
+                    crate::work::wait::Checkpoint::External { .. }
                 ) {
                     return Err(RuntimeError::Configuration(
                         "native continuation cannot switch to a harness".into(),

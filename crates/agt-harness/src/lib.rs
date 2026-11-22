@@ -4,6 +4,7 @@ mod approval;
 mod claude;
 mod codex;
 mod engine;
+mod execution;
 pub use approval::{ApprovalHandler, ApprovalRequest, DeliveryProgress};
 pub use engine::{
     ACP, CLAUDE_CODE, CODEX, DEEPSEEK_HARNESS, ENGINES, Engine, capabilities, compact, connect,
@@ -15,5 +16,6 @@ mod mcp_http;
 mod process;
 mod resource;
 mod tools;
-pub use codex::{Codex, Event, Execution, Tool};
+pub use codex::Codex;
+pub use execution::{Event, Execution, Tool};
 pub use resource::{HarnessConfig, HarnessStore, Sandbox, StoredHarness};
