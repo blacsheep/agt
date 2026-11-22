@@ -183,13 +183,15 @@ impl ModelClient for ChatCompletions {
         let protocol = crate::protocol::select(&agent.model.api_format);
         let request = protocol.request(&base, agent, messages, tools)?;
         let params = &agent.model.params;
-        let client = reqwest::blocking::Client::builder()
+        let mut client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(u64::from(params.timeout)))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| {
-                RuntimeError::Model(crate::Reason::because("cannot create HTTP client", e))
-            })?;
+            .redirect(reqwest::redirect::Policy::none());
+        if agt_provider::should_bypass_proxy(&base) {
+            client = client.no_proxy();
+        }
+        let client = client.build().map_err(|e| {
+            RuntimeError::Model(crate::Reason::because("cannot create HTTP client", e))
+        })?;
         let mut builder = client.post(request.url).json(&request.body);
         for (name, value) in &request.headers {
             builder = builder.header(*name, value);
