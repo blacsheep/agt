@@ -168,7 +168,7 @@ fn expose_framework(
     tools: &mut ToolSession,
 ) -> Framework {
     let mut names = BTreeSet::new();
-    for schema in service.schemas() {
+    for schema in service.schemas_for(agt_service::catalog::Audience::Native) {
         let tool_name = schema["name"].as_str().expect("tool name");
         if record.request.trigger.is_none()
             && !agt_service::catalog::tool(tool_name).is_some_and(|t| t.explicit_run())

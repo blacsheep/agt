@@ -29,7 +29,7 @@ Now: <time>
 ### tools
 - participation_decision (~196 tokens)
 
-## call 2: 2 messages ~602 tokens, 20 tools ~2526 tokens, request ~3189 tokens
+## call 2: 2 messages ~602 tokens, 20 tools ~2494 tokens, request ~3156 tokens
 
 ### system (~529 tokens)
 You are a helpful assistant.
@@ -70,11 +70,11 @@ Now: <time>
 - framework_member_add (~80 tokens)
 - framework_member_remove (~120 tokens)
 - framework_response_policy (~96 tokens)
-- framework_message_send (~408 tokens)
+- framework_message_send (~391 tokens)
 - framework_message_history (~128 tokens)
-- framework_message_inbox (~109 tokens)
+- framework_message_inbox (~95 tokens)
 - framework_message_ack (~76 tokens)
-- framework_memory_search (~272 tokens)
+- framework_memory_search (~271 tokens)
 - framework_memory_save (~262 tokens)
 - framework_memory_read (~92 tokens)
 - framework_memory_forget (~101 tokens)

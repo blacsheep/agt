@@ -1,6 +1,6 @@
 # native_explicit_work
 
-## call 1: 2 messages ~627 tokens, 44 tools ~6887 tokens, request ~7575 tokens
+## call 1: 2 messages ~627 tokens, 44 tools ~6779 tokens, request ~7466 tokens
 
 ### system (~504 tokens)
 You are a helpful assistant.
@@ -42,16 +42,16 @@ Now: <time>
 - framework_member_add (~80 tokens)
 - framework_member_remove (~120 tokens)
 - framework_response_policy (~96 tokens)
-- framework_message_send (~408 tokens)
+- framework_message_send (~391 tokens)
 - framework_message_history (~128 tokens)
-- framework_message_inbox (~109 tokens)
+- framework_message_inbox (~95 tokens)
 - framework_message_ack (~76 tokens)
-- framework_memory_search (~272 tokens)
+- framework_memory_search (~271 tokens)
 - framework_memory_save (~262 tokens)
 - framework_memory_read (~92 tokens)
 - framework_memory_forget (~101 tokens)
 - framework_task_execution_policy (~274 tokens)
-- framework_task_request (~429 tokens)
+- framework_task_request (~392 tokens)
 - framework_task_reprioritize (~156 tokens)
 - framework_task_defer (~284 tokens)
 - framework_task_cancel (~167 tokens)
@@ -62,10 +62,10 @@ Now: <time>
 - framework_task_attention (~124 tokens)
 - framework_task_get (~130 tokens)
 - framework_task_list (~142 tokens)
-- framework_timer_create (~476 tokens)
+- framework_timer_create (~449 tokens)
 - framework_timer_list (~109 tokens)
 - framework_timer_cancel (~97 tokens)
-- framework_goal_create (~214 tokens)
+- framework_goal_create (~202 tokens)
 - framework_goal_get (~87 tokens)
 - framework_goal_list (~82 tokens)
 - framework_goal_complete (~96 tokens)

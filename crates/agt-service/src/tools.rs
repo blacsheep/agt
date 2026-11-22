@@ -28,7 +28,24 @@ impl ToolService {
             work: None,
         })
     }
+    /// Every tool with its full description, for CLI listings and MCP clients.
     pub fn schemas(&self) -> Vec<Value> {
+        self.schemas_for(crate::catalog::Audience::Everyone)
+    }
+
+    /// Tools as one kind of caller sees them: descriptions keep only the rules that
+    /// hold for it. Names, parameters and permissions are the same for every audience.
+    pub fn schemas_for(&self, audience: crate::catalog::Audience) -> Vec<Value> {
+        let mut result = self.all_schemas();
+        for schema in &mut result {
+            if let Some(text) = schema["description"].as_str() {
+                schema["description"] = crate::catalog::describe_for(text, audience).into();
+            }
+        }
+        result
+    }
+
+    fn all_schemas(&self) -> Vec<Value> {
         let mut result = schemas(self.messaging.actor.role, self.resource_management);
         if agt_config::RuntimeConfig::load(&self.home).is_ok_and(|c| c.memory.enabled) {
             result.extend(crate::memory::schemas());
@@ -47,7 +64,7 @@ impl ToolService {
             let string = json!({"type":"string"});
             result.extend([
                 schema("task_execution_policy", "Declare scheduling intent for a queued task you requested or are assigned. Requires current revision. parallel=true allows same-identity parallel explicit tasks only when workspace scheduler.parallel_work is enabled and BOTH tasks opt in. Declare identical logical exclusive_resources keys for shared mutable state; runtime atomically prevents overlap across all identities. These are exact keys, not inferred filesystem locks. Ordinary chat and Harness session leases stay serialized. Cannot edit admitted work; use task_defer for dependencies. Explain your decision in reason.",json!({"task_id":string,"expected_revision":{"type":"integer"},"reason":string,"execution_policy":json!({"type":"object","properties":{"parallel":{"type":"boolean"},"exclusive_resources":{"type":"array","items":{"type":"string"}}},"additionalProperties":false})}),&["task_id","expected_revision","reason","execution_policy"]),
-                schema("task_request", "Reliably enqueue an asynchronous task for another bound Agent. Prefer this over ordinary messages when a result must be tracked and processed before continuing a workflow. conversation must include both you and assignee; create a direct chat/group first if needed. Returns queued, not completion. Disabled/manual assignees remain queued. Do not also send the same request with message_send. The assignee's final answer is published to conversation as the task result, so do not ask it to post the result with message_send. The assignee's result or failure is delivered back here to you; report it to the original user. execution_policy optionally declares parallel and exclusive_resources before admission; defaults serial, resources empty. Use consistent resource keys for shared state. Hosted calls inherit the current discussion and permissions. Trusted human CLI calls must provide their already-authorized source_message. Priority defaults to normal; Agents can request low/normal/high, urgent requires human Manager. Use task_await only when it is listed by this execution host.", json!({"assignee":string,"conversation":string,"input":string,"request_key":string,"source_message":string,"priority":{"enum":["low","normal","high","urgent"]},"execution_policy":json!({"type":"object","properties":{"parallel":{"type":"boolean"},"exclusive_resources":{"type":"array","items":{"type":"string"}}},"additionalProperties":false})}), &["assignee","conversation","input","request_key"]),
+                schema("task_request", "Reliably enqueue an asynchronous task for another bound Agent; prefer it over ordinary messages when a result must be tracked before the workflow continues. conversation must include you and assignee (create a direct chat or group first if needed). Returns queued, not completion; disabled or manual assignees stay queued. Do not also send the request with message_send, and do not ask the assignee to post its result: its final answer is published to conversation as the task result, and the result or failure is delivered back to you to report to the original user. execution_policy optionally declares parallel and exclusive_resources before admission (default serial, no resources); use consistent resource keys for shared state. Hosted calls inherit the current discussion and permissions.<cli> Trusted human CLI calls must provide their already-authorized source_message.</cli> Priority defaults to normal; Agents may request low/normal/high, urgent requires a human Manager. Use task_await only when this execution host lists it.", json!({"assignee":string,"conversation":string,"input":string,"request_key":string,"source_message":string,"priority":{"enum":["low","normal","high","urgent"]},"execution_policy":json!({"type":"object","properties":{"parallel":{"type":"boolean"},"exclusive_resources":{"type":"array","items":{"type":"string"}}},"additionalProperties":false})}), &["assignee","conversation","input","request_key"]),
                 schema("task_reprioritize", "Change a queued task's priority with expected_revision from task_get. Assignee may choose low/normal/high; requesting human Manager controls urgent. Does not preempt admitted/running work. Changes inherit the current discussion authorization.", json!({"task_id":string,"expected_revision":{"type":"integer"},"priority":{"enum":["low","normal","high","urgent"]},"reason":string}), &["task_id","expected_revision","priority","reason"]),
                 schema("task_defer", "Defer a queued task only. Choose exactly one: not_before, or after_task plus deadline. Times are local, such as 2026-11-01T09:00 in the workspace time zone (see now in your input), or carry an offset; Unix milliseconds are also accepted. Barrier target must have the same assignee and discussion; cycles are rejected. Success/failure/cancellation releases the barrier, unknown outcome does not. Expired unresolved barriers stay blocked for review. Does not suspend any running task or freeze the requester. Query task_get for the shared waiting condition and revision.", json!({"task_id":string,"expected_revision":{"type":"integer"},"reason":string,"not_before":time,"after_task":string,"deadline":time}), &["task_id","expected_revision","reason"]),
                 schema("task_cancel", "Cancel a task and its exclusively owned descendants. Queued/suspended work stops immediately; running work receives a cancellation request, and may become outcome_unknown if external effects cannot be confirmed. Terminal results are preserved. Requires current expected_revision and reason; hosted requester/assignee or human Manager in the shared conversation only.", json!({"task_id":string,"expected_revision":{"type":"integer"},"reason":string}), &["task_id","expected_revision","reason"]),
@@ -58,10 +75,10 @@ impl ToolService {
                 schema("task_attention", "Workspace owner (human Manager) only: list minimal task incident metadata for unknown outcomes, blocked reports/publications, missing requester or expired dependencies. Does not expose private task input/results or grant membership. Supports limit and before cursor.", json!({"limit":{"type":"integer"},"before":{"type":"integer"}}), &[]),
                 schema("task_get", "Read task state, execution_status (canceling until confirmed), structured termination cause/confirmation/side_effects, execution IDs, publication and notification blockers. Confirmed interruption is distinct from outcome_unknown; stopped execution does not roll back external changes. Task ID alone grants no access.", json!({"task_id":string}), &["task_id"]),
                 schema("task_list", "List your requested and assigned tasks, newest first. queued_only=true selects pending work to inspect before reprioritizing/defer. Optional conversation filters before pagination; use the last list_cursor as before for older tasks. Querying does not acknowledge notifications.", json!({"limit":{"type":"integer"},"queued_only":{"type":"boolean"},"conversation":string,"before":{"type":"integer"}}), &[]),
-                schema("timer_create", "Schedule a message this conversation receives later, once or on a cron schedule. When it fires it is posted as the conversation's human (marked [AGT timer]) and starts a discussion exactly as if they had sent it, so mentioned members respond even after the current discussion expired. Use it for reminders (\"remind me in 5 minutes\": mention yourself, then remind the user when it fires) and recurring work (\"on the 1st of each month, collect the data\"). Choose exactly one: after_seconds; at, a local time such as 2026-11-01T09:00 in the workspace time zone (or with an offset); or cron, five fields minute hour day-of-month month day-of-week (L, # and W allowed), at least 10 minutes apart. timezone is an optional IANA zone overriding the workspace one. Write text so it stands alone when it arrives. mentions are members who must respond; usually include yourself. The result echoes the resolved next_at and schedule; check them against the request. discussion_seconds (60..604800) sets how long the discussion it starts stays authorized, for long recurring jobs; otherwise the workspace setting applies. Agents can set timers only in their current conversation, and only where the workspace owner is a member (not in chats between agents); at most 20 active per conversation. Trusted human CLI calls must name conversation.", json!({"conversation":string,"text":{"type":"string","maxLength":4000},"name":{"type":"string","maxLength":80},"mentions":{"type":"array","items":string,"maxItems":10},"after_seconds":{"type":"integer","minimum":10,"maximum":31_622_400},"at":string,"cron":string,"timezone":string,"discussion_seconds":{"type":"integer","minimum":60,"maximum":604800}}), &["text"]),
+                schema("timer_create", "Schedule a message this conversation receives later, once or on a cron schedule. It is posted as the conversation's human (marked [AGT timer]) and starts a discussion as if they had sent it, so mentioned members respond even after the current discussion expired. Use it for reminders (\"remind me in 5 minutes\": mention yourself, then remind the user when it fires) and recurring work (\"collect the data on the 1st of each month\"). Give exactly one of: after_seconds; at, a local time such as 2026-11-01T09:00 in the workspace time zone (or with an offset); cron, five fields minute hour day-of-month month day-of-week (L, # and W allowed), at least 10 minutes apart. timezone, an IANA zone, overrides the workspace one. Write text so it stands alone when it arrives. mentions are the members who must respond; usually include yourself. Check the returned next_at and schedule against the request. discussion_seconds (60..604800) sets how long the started discussion stays authorized, for long recurring jobs; otherwise the workspace setting applies. Agents set timers only in their current conversation and only where the workspace owner is a member (not in chats between agents); at most 20 active per conversation.<cli> Trusted human CLI calls must name conversation.</cli>", json!({"conversation":string,"text":{"type":"string","maxLength":4000},"name":{"type":"string","maxLength":80},"mentions":{"type":"array","items":string,"maxItems":10},"after_seconds":{"type":"integer","minimum":10,"maximum":31_622_400},"at":string,"cron":string,"timezone":string,"discussion_seconds":{"type":"integer","minimum":60,"maximum":604800}}), &["text"]),
                 schema("timer_list", "List active timers in conversations you belong to, with the next local fire time, schedule, creator and state. include_finished adds fired one-off and canceled timers. Optional conversation filter.", json!({"conversation":string,"include_finished":{"type":"boolean"}}), &[]),
                 schema("timer_cancel", "Cancel a timer. Agents may cancel timers they set; human members may cancel any timer in their conversation. Canceling a finished timer changes nothing.", json!({"timer_id":string,"reason":string}), &["timer_id"]),
-                schema("goal_create", "Own an outcome until it is done, for requests that take many steps or other agents' work. text is the outcome in the requester's words; done_when is how you will check it, concretely (files, events, replies). When the workspace has been quiet for a while and the goal is still open, you receive an [AGT goal review] message in this conversation and must then complete it, unblock the work, or wait for a person. Agents set goals only in their current conversation; at most 5 open goals per identity. Trusted human CLI calls must name conversation.", json!({"conversation":string,"text":{"type":"string","maxLength":2000},"done_when":{"type":"string","maxLength":2000}}), &["text","done_when"]),
+                schema("goal_create", "Own an outcome until it is done, for requests that take many steps or other agents' work. text is the outcome in the requester's words; done_when is how you will check it, concretely (files, events, replies). When the workspace has been quiet for a while and the goal is still open, you receive an [AGT goal review] message in this conversation and must then complete it, unblock the work, or wait for a person. Agents set goals only in their current conversation; at most 5 open goals per identity.<cli> Trusted human CLI calls must name conversation.</cli>", json!({"conversation":string,"text":{"type":"string","maxLength":2000},"done_when":{"type":"string","maxLength":2000}}), &["text","done_when"]),
                 schema("goal_get", "Read a goal you own, or one in a conversation where you are a person: state (active, waiting_human, done, abandoned), reviews so far and outcome.", json!({"goal_id":string}), &["goal_id"]),
                 schema("goal_list", "List your open goals, or with include_finished also done and abandoned ones. People see the goals in their conversations.", json!({"include_finished":{"type":"boolean"}}), &[]),
                 schema("goal_complete", "Mark a goal done once done_when is met. evidence names what you checked (files, task results, messages). Reviews stop.", json!({"goal_id":string,"evidence":{"type":"string","maxLength":2000}}), &["goal_id","evidence"]),
@@ -526,7 +543,7 @@ fn schemas(role: Role, resource_management: bool) -> Vec<Value> {
         ),
         schema(
             "message_send",
-            "Send as your fixed identity. This sends ordinary conversation content; use task_request for work whose result must be tracked, and task_report for a task report obligation. Reuse request_key only for identical content. Do not resend a successful message with a new key; identical sends within one runtime Run reuse the first successful key. In an ordinary Native chat run, a successful send to the triggering conversation suppresses automatic final publication; explicit task runs and Codex runs reject sends to the triggering conversation, so return the reply as your final answer there. Use mentions to request group responses: they are member ids (member_list shows each id and display name), not display names; a wrong mention is refused with the list of members. Sending does not synchronously wait for agents. input_mode selects steering (next safe tool boundary) or follow_up (after the current task finishes); default is steering for humans and follow_up for agents. It does not bypass response policy.",
+            "Send ordinary conversation content as your fixed identity; use task_request for work whose result must be tracked, and task_report for a task report obligation. Reuse request_key only for identical content; never resend a successful message under a new key (identical sends in one Run reuse the first successful key). <native>In an ordinary Native chat run, a successful send to the triggering conversation suppresses automatic final publication; explicit task runs reject sends to the triggering conversation, so return the reply as your final answer there.</native> <harness>Harness runs reject sends to the triggering conversation; return the reply as your final answer there.</harness> mentions ask those members to respond: they are member ids (member_list shows ids and display names), not display names, and a wrong one is refused with the member list. Sending does not wait for agents. input_mode is steering (at the next safe tool boundary) or follow_up (after the current task); the default is steering for humans, follow_up for agents. It does not bypass response policy.",
             json!({"conversation":string,"body":string,"request_key":string,"input_mode":{"type":["string","null"],"enum":["steering","follow_up",null]},"mentions":{"type":"array","items":string},"reply_to":{"type":["string","null"],"description":"Existing message ID in this conversation. Omit or null for a new message; blank strings are treated as absent."}}),
             &["conversation", "body", "request_key"],
         ),
@@ -538,7 +555,7 @@ fn schemas(role: Role, resource_management: bool) -> Vec<Value> {
         ),
         schema(
             "message_inbox",
-            "List your deliveries and processing status. Read messages through message_history. External clients acknowledge using message_ack.",
+            "List your deliveries and processing status. Read messages through message_history.<cli> External clients acknowledge using message_ack.</cli>",
             json!({"pending_only":{"type":"boolean","default":true},"limit":{"type":"integer","minimum":1,"maximum":200,"default":50}}),
             &[],
         ),
@@ -805,5 +822,36 @@ mod tests {
         let catalog: BTreeSet<_> = crate::catalog::TOOLS.iter().map(|t| t.name).collect();
         assert_eq!(catalog.len(), crate::catalog::TOOLS.len());
         assert_eq!(unique, catalog);
+        // Every audience gets plain text, and only names, never parameters, differ.
+        use crate::catalog::Audience;
+        for audience in [Audience::Native, Audience::Harness, Audience::Everyone] {
+            let seen = service.schemas_for(audience);
+            assert_eq!(seen.len(), schemas.len());
+            for (shown, full) in seen.iter().zip(&schemas) {
+                let text = shown["description"].as_str().unwrap();
+                for tag in ["native>", "harness>", "cli>"] {
+                    assert!(
+                        !text.contains(tag),
+                        "{audience:?} {}: {text}",
+                        shown["name"]
+                    );
+                }
+                assert_eq!(shown["inputSchema"], full["inputSchema"]);
+            }
+        }
+        let native = service.schemas_for(Audience::Native);
+        let send = native.iter().find(|s| s["name"] == "message_send").unwrap();
+        assert!(
+            !send["description"]
+                .as_str()
+                .unwrap()
+                .contains("Harness runs")
+        );
+        assert!(schemas.iter().any(|s| {
+            s["description"]
+                .as_str()
+                .unwrap()
+                .contains("Trusted human CLI calls")
+        }));
     }
 }
