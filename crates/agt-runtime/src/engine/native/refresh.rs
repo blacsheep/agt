@@ -83,8 +83,7 @@ impl NativeRun<'_, '_> {
             Ok((agent, tools, fingerprint)) => {
                 self.record.config_fingerprint = Some(fingerprint.clone());
                 self.runtime.store.save(self.record)?;
-                self.transcript.messages[0] =
-                    json!({"role":"system","content":agent.system_prompt});
+                self.transcript.messages[0] = super::system_message(&agent, &self.record.request);
                 self.agent = agent;
                 if let Some(tools) = tools {
                     self.tools = tools; // Close the old session only after the candidate is ready.

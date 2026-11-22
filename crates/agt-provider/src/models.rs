@@ -113,7 +113,8 @@ fn build_http_client(url: &reqwest::Url) -> Result<reqwest::blocking::Client> {
     builder.build().map_err(ProviderError::http)
 }
 
-fn should_bypass_proxy(url: &reqwest::Url) -> bool {
+/// Loopback providers (a local model server) are reached directly, never through a proxy.
+pub fn should_bypass_proxy(url: &reqwest::Url) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };

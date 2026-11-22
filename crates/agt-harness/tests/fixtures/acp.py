@@ -12,6 +12,8 @@ root = pathlib.Path.cwd()
 MODELS = [["deepseek-official", "deepseek-v4-flash"], ["deepseek-official", "deepseek-v4-pro"]]
 state = {"model": json.dumps(MODELS[0]), "effort": "high", "authenticated": "--require-auth" not in sys.argv}
 server = None
+# The AGT MCP bridge listens on loopback; never route it through a system or env proxy.
+local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def emit(value):
@@ -43,7 +45,7 @@ def mcp(message):
     request = urllib.request.Request(server["url"], data=json.dumps(message).encode(), method="POST",
                                      headers={"content-type": "application/json",
                                               "authorization": dict((h["name"], h["value"]) for h in server["headers"])["authorization"]})
-    with urllib.request.urlopen(request, timeout=10) as response:
+    with local.open(request, timeout=10) as response:
         body = response.read()
         return json.loads(body) if body else None
 

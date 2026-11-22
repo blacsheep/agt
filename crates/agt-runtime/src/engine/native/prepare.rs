@@ -54,8 +54,8 @@ impl<'run, 'host> NativeRun<'run, 'host> {
             Some(transcript) => transcript,
             None => Transcript {
                 messages: vec![
-                    json!({"role":"system", "content":agent.system_prompt}),
-                    json!({"role":"user", "content":record.request.input}),
+                    super::system_message(agent, &record.request),
+                    super::request_message(&record.request),
                 ],
                 ..Default::default()
             },

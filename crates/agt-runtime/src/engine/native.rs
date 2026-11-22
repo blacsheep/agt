@@ -17,6 +17,25 @@ mod request;
 mod tools;
 use mcp::ToolSession;
 
+/// The system message: the agent's prompt, then the scheduled view's fixed instructions.
+/// Built in one place so a capability refresh keeps the same instructions.
+fn system_message(agent: &ResolvedAgent, request: &crate::RunRequest) -> Value {
+    let content = match &request.model_view {
+        Some(view) => format!("{}\n\n{}", agent.system_prompt, view.instructions),
+        None => agent.system_prompt.clone(),
+    };
+    json!({"role":"system","content":content})
+}
+
+/// The first user message: the scheduled view when there is one, else the raw input.
+fn request_message(request: &crate::RunRequest) -> Value {
+    let content = match &request.model_view {
+        Some(view) => &view.input,
+        None => &request.input,
+    };
+    json!({"role":"user","content":content})
+}
+
 pub(super) enum FinalReply {
     Text(String),
     Silent,

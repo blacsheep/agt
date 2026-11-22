@@ -128,6 +128,7 @@ impl<'a> Runtime<'a> {
             max_steps: parent.request.max_steps,
             working_directory: parent.request.working_directory.clone(),
             trigger: None,
+            model_view: None,
         };
         let im = ImStore::open(database_path(&self.home, "im", "im.db")?).map_err(|e| {
             RuntimeError::Im(crate::Reason::because("cannot open message store", e))

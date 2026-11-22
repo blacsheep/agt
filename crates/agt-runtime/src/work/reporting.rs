@@ -70,8 +70,8 @@ impl TaskControl {
             let mut item = read(&store.connection, id)?;
             let im = open_im(&self.home)?;
             let human = self.human_manager(&im)?;
-            if (!human && self.task.is_none())
-                || (!human && item.request.requester != self.actor.principal.as_str())
+            if !human
+                && (self.task.is_none() || item.request.requester != self.actor.principal.as_str())
             {
                 bail!("only hosted requester or human Manager can report");
             }

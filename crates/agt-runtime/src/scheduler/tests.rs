@@ -376,13 +376,17 @@ fn model_wait_blocks_on_a_working_member_until_it_settles() {
     let answer = decision(
         json!({"action":"wait","reason_code":"observe_discussion","public_reason":"先等待其他成员给出评估。"}),
     );
+    let mut model = Capture(answer, Vec::new());
     execute(
         home.path(),
         task.clone(),
-        &mut Answer(answer),
+        &mut model,
         &CancellationToken::new(),
     )
     .unwrap();
+    // A decision that may wait is told whom it would wait for.
+    let input = model.1[0][1]["content"].as_str().unwrap();
+    assert!(input.contains("<working_now>\na ("), "{input}");
     let waiting = scheduler.store.get(&task.id).unwrap();
     assert_eq!(waiting.state, TaskState::Waiting);
     assert_eq!(waiting.blocked_on, vec!["a"]);
@@ -623,9 +627,11 @@ fn participation_continues_into_tools_without_duplicate_publication() {
                     decision(json!({"action":"participate","reason_code":"correction_needed"}))
                 }
                 2 => {
-                    let input: Value =
-                        serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
-                    assert_eq!(input["last_decision"], "correction_needed");
+                    let input = messages[1]["content"].as_str().unwrap();
+                    assert!(
+                        input.contains("You earlier decided to participate (correction_needed)."),
+                        "{input}"
+                    );
                     assert!(
                         tools
                             .iter()
@@ -1086,7 +1092,11 @@ fn participation_retries_and_debits_each_actual_request() {
         task: task.clone(),
         token: CancellationToken::new(),
     };
-    let result = crate::participation::decide(&mut model, &agent, "test", true).unwrap();
+    let view = crate::ModelView {
+        instructions: String::new(),
+        input: "test".into(),
+    };
+    let result = crate::participation::decide(&mut model, &agent, &view, true).unwrap();
     assert!(matches!(result, ParticipationDecision::Silent { .. }));
     assert_eq!(flaky.calls, 2);
     assert_eq!(
@@ -1957,12 +1967,12 @@ fn native_scheduled_input_keeps_peer_identity_without_duplicate_trigger_body() {
     }
     let mut model = Capture(vec![]);
     execute(path, task, &mut model, &CancellationToken::new()).unwrap();
-    let input: Value = serde_json::from_str(model.0[1]["content"].as_str().unwrap()).unwrap();
-    assert_eq!(input["messages"][0]["sender"], "user");
-    assert!(input["trigger"].get("body").is_none());
-    assert_eq!(input["history"][0]["sender"], "b");
-    assert_eq!(input.to_string().matches("peer background").count(), 1);
-    assert_eq!(input.to_string().matches("question").count(), 1);
+    let input = model.0[1]["content"].as_str().unwrap();
+    let (history, new) = input.split_once("<new_messages>").unwrap();
+    assert!(history.contains("[#1 b · "), "{input}");
+    assert!(new.contains("\n[#2 user · "), "{input}");
+    assert_eq!(input.matches("peer background").count(), 1);
+    assert_eq!(input.matches("question").count(), 1);
 }
 
 #[cfg(unix)]
@@ -2127,6 +2137,8 @@ mod timer_tests;
 
 mod goal_tests;
 
+mod model_input_tests;
+
 #[test]
 fn scheduled_native_uses_mounted_mcp_without_an_opt_in() {
     let (home, user, _) = fixture();
@@ -2230,6 +2242,8 @@ impl ModelClient for Capture {
     }
 }
 
+/// Provider prompt caches reuse a prompt only up to its first changed byte: fixed
+/// instructions go in the system message, and the user message ends with what is new.
 #[test]
 fn model_input_puts_what_changes_every_call_last() {
     let (home, user, chat) = fixture();
@@ -2243,25 +2257,32 @@ fn model_input_puts_what_changes_every_call_last() {
         .and_then(|m| m["content"].as_str())
         .expect("scheduled input")
         .to_owned();
-    let position = |key: &str| {
+    let system = model.1[0][0]["content"].as_str().unwrap();
+    assert!(system.contains("<agt_protocol>") && system.contains("<identity>\nYou are a,"));
+    assert!(
+        system.contains(&chat),
+        "the conversation id tools need is given once"
+    );
+    assert!(input.starts_with("<new_messages>"), "{input}");
+    assert!(
         input
-            .find(&format!("\"{key}\":"))
-            .unwrap_or_else(|| panic!("{key} missing from {input}"))
-    };
-    let stable = [
-        "instruction",
+            .trim_end()
+            .rsplit('\n')
+            .next()
+            .unwrap()
+            .starts_with("Now: ")
+    );
+    // Scheduling internals stay in the Run's envelope.
+    for internal in [
+        "discussion",
+        "context_reset",
+        "presence",
+        "trigger",
         "your_principal",
-        "conversation",
-        "timezone",
-        "history",
-    ];
-    let volatile = ["presence", "trigger", "messages", "now"];
-    for s in stable {
-        for v in volatile {
-            assert!(position(s) < position(v), "{s} must come before {v}");
-        }
+    ] {
+        assert!(
+            !input.contains(internal) && !system.contains(internal),
+            "{internal}"
+        );
     }
-    assert!(!input.contains("now_unix_ms"));
-    let parsed: Value = serde_json::from_str(&input).unwrap();
-    assert!(parsed["now"].as_str().unwrap().contains('T'));
 }

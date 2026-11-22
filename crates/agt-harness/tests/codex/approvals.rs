@@ -114,6 +114,8 @@ fn pending_approval_does_not_block_terminal_or_cancellation() {
             },
             ..Default::default()
         };
+        // Time the turn, not process startup: a slow interpreter must not cancel connect.
+        let mut client = Codex::connect(&config, &mut |_| Ok(())).unwrap();
         let started = std::time::Instant::now();
         let mut event = |e: Event<'_>| {
             if matches!(e, Event::Tick) && started.elapsed().as_secs_f32() > 0.3 {
@@ -121,7 +123,6 @@ fn pending_approval_does_not_block_terminal_or_cancellation() {
             }
             Ok(())
         };
-        let mut client = Codex::connect(&config, &mut event).unwrap();
         let result = client.execute_with_approvals(
             &config,
             Execution {

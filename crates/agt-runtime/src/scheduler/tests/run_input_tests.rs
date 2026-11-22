@@ -35,8 +35,10 @@ fn send(home: &Path, user: &ToolService, chat: &str, body: &str, mode: Option<&s
     start_discussion(home, chat, Some(id)).unwrap();
     id.into()
 }
-fn last_input(messages: &[Value]) -> Value {
-    serde_json::from_str(messages.last().unwrap()["content"].as_str().unwrap()).unwrap()
+/// The text of the first message in the last input's <new_messages> section.
+fn first_new_body(messages: &[Value]) -> String {
+    let content = messages.last().unwrap()["content"].as_str().unwrap();
+    crate::model_input::tests::first_new_body(content)
 }
 
 #[test]
@@ -54,12 +56,12 @@ fn steering_follows_complete_tool_batch_and_follow_up_follows_final_reply() {
             }
             1 => {
                 assert_eq!(messages.iter().filter(|m| m["role"] == "tool").count(), 2);
-                assert_eq!(last_input(messages)["messages"][0]["body"], "correct this");
+                assert_eq!(first_new_body(messages), "correct this");
                 assert!(!messages.iter().any(|m| m.to_string().contains("next task")));
                 answer("corrected result")
             }
             2 => {
-                assert_eq!(last_input(messages)["messages"][0]["body"], "next task");
+                assert_eq!(first_new_body(messages), "next task");
                 let history = user
                     .call("message_history", json!({"conversation":chat}))
                     .unwrap();
@@ -151,10 +153,23 @@ fn unmentioned_peer_follow_up_retains_participation_silent_and_wait_gates() {
                 }
                 2 => {
                     assert_eq!(schemas[0]["function"]["name"], "participation_decision");
+                    // The decision sees the Run's request and latest reply, never its
+                    // tool calls and results.
+                    let input = messages[1]["content"].as_str().unwrap();
+                    assert!(input.starts_with("<current_work>"), "{input}");
+                    assert!(input.contains("<latest_reply>\n  initial result\n</latest_reply>"));
+                    assert!(!input.contains("principal_list") && !input.contains("tool_call"));
+                    assert_eq!(
+                        crate::model_input::tests::first_new_body(input),
+                        "peer input"
+                    );
+                    let system = messages[0]["content"].as_str().unwrap();
+                    assert!(system.contains("<agt_decision>") && system.contains("<identity>"));
+                    assert!(!system.contains("<agt_protocol>"), "no execution protocol");
                     decision(json!({"action":action,"reason_code":"observe_discussion"}))
                 }
                 3 if action == "participate" => {
-                    assert_eq!(last_input(messages)["messages"][0]["body"], "peer input");
+                    assert_eq!(first_new_body(messages), "peer input");
                     answer("peer result")
                 }
                 _ => panic!("unexpected execution after decision"),
@@ -303,10 +318,7 @@ fn retry_keeps_its_snapshot_and_only_then_accepts_steering() {
                 Ok(answer("obsolete draft"))
             }
             3 => {
-                assert_eq!(
-                    last_input(messages)["messages"][0]["body"],
-                    "new instruction"
-                );
+                assert_eq!(first_new_body(messages), "new instruction");
                 Ok(answer("updated reply"))
             }
             _ => panic!("unexpected retry or replay"),
@@ -460,7 +472,7 @@ fn steering_survives_context_recovery_verbatim() {
                 Ok(answer("Two lookups finished. Do not repeat them."))
             }
             4 => {
-                assert_eq!(last_input(messages)["messages"][0]["body"], instruction);
+                assert_eq!(first_new_body(messages), instruction);
                 assert!(!messages.iter().any(|m| m["role"] == "tool"));
                 Ok(answer("done"))
             }
@@ -500,13 +512,10 @@ fn later_failure_preserves_completed_input_and_published_reply() {
     let mut model = Model(|messages: &[Value], _: &[Value]| {
         step += 1;
         if step == 1 {
-            assert_eq!(
-                last_input(messages)["messages"][0]["body"],
-                "first correction"
-            );
+            assert_eq!(first_new_body(messages), "first correction");
             return Ok(answer("finished correction"));
         }
-        assert_eq!(last_input(messages)["messages"][0]["body"], "later failure");
+        assert_eq!(first_new_body(messages), "later failure");
         Err(RuntimeError::Configuration("later request failed".into()))
     });
     let _ = execute(home.path(), task, &mut model, &CancellationToken::new());

@@ -120,18 +120,29 @@ impl ScheduledEngine {
         store: &mut ScheduleStore,
         task: &mut ScheduledTask,
         model: &mut dyn ModelClient,
-        input: &str,
+        view: &crate::ModelView,
         active: &[String],
     ) -> Result<()> {
         match self {
-            Self::Native(agent) => decision::evaluate(store, task, model, agent, input, active),
+            Self::Native(agent) => decision::evaluate(store, task, model, agent, view, active),
             Self::Harness => unreachable!("Harness participation is resolved during admission"),
         }
     }
 
-    pub(super) fn validate_input(&self, input: &str) -> Result<()> {
+    /// A Native model is sent its view, so that is what has to fit.
+    pub(super) fn validate_input(
+        &self,
+        input: &str,
+        view: Option<&crate::ModelView>,
+    ) -> Result<()> {
+        let size = match view {
+            Some(view) => {
+                crate::context::estimate(&view.input) + crate::context::estimate(&view.instructions)
+            }
+            None => crate::context::estimate(input),
+        };
         if let Self::Native(agent) = self
-            && crate::context::estimate(input) + crate::context::estimate(&agent.system_prompt)
+            && size + crate::context::estimate(&agent.system_prompt)
                 > crate::context::input_budget(agent)
         {
             bail!(
