@@ -6,7 +6,7 @@
 | **Agent tools** | `task_*` (needs `task_collaboration`) |
 | **CLI** | `agt tool call ... task_*` |
 | **Web console** | **Tasks** (任务) in the conversation title bar; **Interactions** (交互观察) |
-| **Settings** | `scheduler.parallel_work` |
+| **Settings** | `scheduler.parallel_work`, `scheduler.queue_triage` |
 | **Storage** | `runtime/runtime.db` |
 | **Crates** | `agt-service`, `agt-runtime` |
 
@@ -102,6 +102,7 @@ Timers come with `task_collaboration`. See [Timers](../guide/timers.md) for how 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `scheduler.parallel_work` | `false` | Allow parallel tasks for one agent. Takes effect on scheduler restart. |
+| `scheduler.queue_triage` | `true` | When a native agent with task collaboration has two or more queued tasks, one model call orders them before the next one starts. `false` keeps priority and arrival order, with no extra model call. Takes effect on the next task claimed. |
 
 ### Task states
 

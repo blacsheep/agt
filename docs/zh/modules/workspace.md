@@ -82,6 +82,7 @@ agt config apply config.yaml       # 校验并替换整个文件
 | --- | --- | --- | --- |
 | `scheduler.concurrency` | `3` | 整个工作空间同时执行的数量 | [调度器](./scheduler.md#全部参数) |
 | `scheduler.parallel_work` | `false` | 允许单个 Agent 并行处理任务 | [任务](./tasks.md#全部参数) |
+| `scheduler.queue_triage` | `true` | 由模型给排队任务排序 | [任务](./tasks.md#全部参数) |
 | `scheduler.replies_per_agent` | `100` | 每个 Agent 在一轮讨论中的回复次数 | [调度器](./scheduler.md#全部参数) |
 | `scheduler.discussion_seconds` | `1800` | 一轮讨论的授权时长 | [调度器](./scheduler.md#全部参数) |
 | `scheduler.model_steps` | `null` | 单次 Native 执行的模型调用次数 | [执行记录](./runs.md#全部参数) |

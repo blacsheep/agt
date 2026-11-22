@@ -83,7 +83,7 @@ Runtime 保存模型上下文、已完成工具结果和发送去重信息，然
 
 A 和 B 必须属于同一执行身份及授权 discussion，调用者必须能访问两项任务。B 成功、失败或取消均可解除屏障，结果不确定则继续阻塞。若截止前没有结果，`blocked_reason` 显示 `dependency_deadline_exceeded`，框架会发出一次定向超时通知，需要重新决定等待时间或条件；不会直接忽略 B。人工停止和 /new 仍优先于等待条件。
 
-请求者和 lead 查询 A 会看到相同的 `deferred`（原因、时间、目标任务）及 `waiting_for_task`。这只控制 A 的排队，不会冻结请求者 Agent。挂载任务协作的 Native lead 有至少两个同讨论的新待办时，会先自动分诊，最多读取 20 条摘要，只允许提交队列决定，不开放项目工具。每批只调用一次；失败保留原优先级/FIFO，记录 framework_fallback。Codex 不运行这类 Native 模型分诊，可通过 task_list/排序工具管理队列。队列更新不会逐条触发额外模型回复。同身份连续处理四次结果通知后，会优先给可运行工作一次 admission 机会。
+请求者和 lead 查询 A 会看到相同的 `deferred`（原因、时间、目标任务）及 `waiting_for_task`。这只控制 A 的排队，不会冻结请求者 Agent。挂载任务协作的 Native lead 有至少两个同讨论的新待办时，会先自动分诊，最多读取 20 条摘要，只允许提交队列决定，不开放项目工具。每批只调用一次；失败保留原优先级/FIFO，记录 framework_fallback。`scheduler.queue_triage: false` 关闭这一步，直接按优先级/FIFO 执行，不记录分诊。Codex 不运行这类 Native 模型分诊，可通过 task_list/排序工具管理队列。队列更新不会逐条触发额外模型回复。同身份连续处理四次结果通知后，会优先给可运行工作一次 admission 机会。
 
 ## 查询与排错
 

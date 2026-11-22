@@ -31,6 +31,9 @@ pub(crate) fn run(
         || !agent
             .builtin_tools
             .contains(&agt_agent::BuiltinTool::TaskCollaboration)
+        || !agt_config::RuntimeConfig::load(home)?
+            .scheduler
+            .queue_triage
     {
         return Ok(false);
     }

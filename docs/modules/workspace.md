@@ -82,6 +82,7 @@ Initializes a home: creates the resource directories, the conversation database,
 | --- | --- | --- | --- |
 | `scheduler.concurrency` | `3` | Runs executing at once across the workspace | [Scheduler](./scheduler.md#all-parameters) |
 | `scheduler.parallel_work` | `false` | Allow one agent to run parallel tasks | [Tasks](./tasks.md#all-parameters) |
+| `scheduler.queue_triage` | `true` | Let the model order queued tasks | [Tasks](./tasks.md#all-parameters) |
 | `scheduler.replies_per_agent` | `100` | Replies per agent per discussion | [Scheduler](./scheduler.md#all-parameters) |
 | `scheduler.discussion_seconds` | `1800` | How long a discussion stays authorized | [Scheduler](./scheduler.md#all-parameters) |
 | `scheduler.model_steps` | `null` | Model calls per native run | [Runs](./runs.md#all-parameters) |

@@ -6,7 +6,7 @@
 | **Agent 工具** | `task_*`（需要 `task_collaboration`） |
 | **CLI** | `agt tool call ... task_*` |
 | **Web 控制台** | 会话标题栏的**任务**；**交互观察** |
-| **设置** | `scheduler.parallel_work` |
+| **设置** | `scheduler.parallel_work`、`scheduler.queue_triage` |
 | **存储** | `runtime/runtime.db` |
 | **Crate** | `agt-service`、`agt-runtime` |
 
@@ -102,6 +102,7 @@ agt tool call --principal lead task_get --args '{"task_id":"<id>"}'
 | 键 | 默认值 | 含义 |
 | --- | --- | --- |
 | `scheduler.parallel_work` | `false` | 允许单个 Agent 并行处理任务。调度器重启后生效。 |
+| `scheduler.queue_triage` | `true` | 挂载任务协作的 Native Agent 有两个及以上排队任务时，开始下一个前先调用一次模型排序。设为 `false` 则按优先级和先后顺序执行，不额外调用模型。下一次领取任务时生效。 |
 
 ### 任务状态
 
