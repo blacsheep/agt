@@ -376,13 +376,17 @@ fn model_wait_blocks_on_a_working_member_until_it_settles() {
     let answer = decision(
         json!({"action":"wait","reason_code":"observe_discussion","public_reason":"先等待其他成员给出评估。"}),
     );
+    let mut model = Capture(answer, Vec::new());
     execute(
         home.path(),
         task.clone(),
-        &mut Answer(answer),
+        &mut model,
         &CancellationToken::new(),
     )
     .unwrap();
+    // A decision that may wait is told whom it would wait for.
+    let input = model.1[0][1]["content"].as_str().unwrap();
+    assert!(input.contains("<working_now>\na ("), "{input}");
     let waiting = scheduler.store.get(&task.id).unwrap();
     assert_eq!(waiting.state, TaskState::Waiting);
     assert_eq!(waiting.blocked_on, vec!["a"]);
@@ -1088,7 +1092,11 @@ fn participation_retries_and_debits_each_actual_request() {
         task: task.clone(),
         token: CancellationToken::new(),
     };
-    let result = crate::participation::decide(&mut model, &agent, "test", true).unwrap();
+    let view = crate::ModelView {
+        instructions: String::new(),
+        input: "test".into(),
+    };
+    let result = crate::participation::decide(&mut model, &agent, &view, true).unwrap();
     assert!(matches!(result, ParticipationDecision::Silent { .. }));
     assert_eq!(flaky.calls, 2);
     assert_eq!(

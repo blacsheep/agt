@@ -153,6 +153,19 @@ fn unmentioned_peer_follow_up_retains_participation_silent_and_wait_gates() {
                 }
                 2 => {
                     assert_eq!(schemas[0]["function"]["name"], "participation_decision");
+                    // The decision sees the Run's request and latest reply, never its
+                    // tool calls and results.
+                    let input = messages[1]["content"].as_str().unwrap();
+                    assert!(input.starts_with("<current_work>"), "{input}");
+                    assert!(input.contains("<latest_reply>\n  initial result\n</latest_reply>"));
+                    assert!(!input.contains("principal_list") && !input.contains("tool_call"));
+                    assert_eq!(
+                        crate::model_input::tests::first_new_body(input),
+                        "peer input"
+                    );
+                    let system = messages[0]["content"].as_str().unwrap();
+                    assert!(system.contains("<agt_decision>") && system.contains("<identity>"));
+                    assert!(!system.contains("<agt_protocol>"), "no execution protocol");
                     decision(json!({"action":action,"reason_code":"observe_discussion"}))
                 }
                 3 if action == "participate" => {

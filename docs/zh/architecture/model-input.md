@@ -1,6 +1,6 @@
 # 模型输入格式
 
-实现范围：调度器为 Native Agent 生成的执行输入，以及 Run 进行中追加的 steering / follow-up 输入。参与判断、队列分诊和 Harness 引擎的输入不在本页范围内：参与判断与队列分诊仍使用原有格式，Harness 见 [Harness](harness.md)。实现位于 `crates/agt-runtime/src/model_input.rs`。
+实现范围：调度器为 Native Agent 生成的执行输入、参与判断的输入，以及 Run 进行中追加的 steering / follow-up 输入和对它们的参与判断。队列分诊仍使用原有格式；Harness 引擎的输入见 [Harness](harness.md)。实现位于 `crates/agt-runtime/src/model_input.rs`。
 
 ## 两层输入
 
@@ -66,6 +66,7 @@ Now: 2026-11-22 09:05
 | `<summary>` | 会话有已保存的摘要 | 早期对话摘要，见 [上下文管理](context.md) |
 | `<history>` | 有未被摘要的近期历史 | 已经看过的消息，不包括本次要处理的消息 |
 | `<report_obligation>` | 任务结果通知产生汇报义务 | 汇报所需的 task_id、revision 等原值，保持 JSON，供工具参数直接引用 |
+| `<working_now>` | 只在参与判断、且可以选择 wait 时 | 正在工作的成员及其状态，wait 就是等他们完成当前一步 |
 | 参与判断结果 | 该消息先经过参与判断 | 一句话说明此前的决定和原因代码 |
 | `<new_messages>` | 总是出现 | 本次要处理的消息 |
 | `Now:` | 总是出现 | 当前本地时间；时区在 identity 中说明 |
@@ -92,6 +93,16 @@ Now: 2026-11-22 09:05
 
 Run 进行中，同一会话的新消息作为 steering 或 follow-up 进入时，user 消息只说明输入类型，并附上 `<new_messages>`。会话、身份和讨论 ID 与本次 Run 相同，不再重复。
 
+## 参与判断
+
+参与判断只决定是否参与（participate / silent / wait），不执行工作，因此输入比执行更少：
+
+- system 消息为 Agent 的角色 Prompt（不含 Skills，Skills 说明的是如何完成工作，判断用不到）、`<agt_decision>`（判断规则与分段格式说明）和 `<identity>`。不包含执行协议中发布回复、`[[silent]]`、@ 与工具前缀等规则。
+- 调度阶段的判断：user 消息与执行使用同样的分段；可以选择 wait 时，另加 `<working_now>`。
+- Run 进行中的判断：不再附带该 Run 的完整 transcript（工具调用与结果都在其中），而是 `<current_work>`（该 Run 的初始请求，截断到约 1024 token）、`<latest_reply>`（该 Run 最近一次文字回复，截断到约 512 token，没有时省略）和 `<new_messages>`。引用的内容整体缩进，同样不能伪造分段。
+
+判断工具 `participation_decision` 的 Schema、可选动作和结果校验没有变化。
+
 ## 测试与度量
 
 `scheduler/tests/model_input_tests.rs` 为私聊、群聊、长历史群聊、同伴消息的参与判断与执行、显式任务、Harness 群聊文本保存快照，位于 `scheduler/tests/snapshots/`，并估算每次调用中消息与工具 Schema 的 token 数。修改输入格式后，用 `AGT_UPDATE_SNAPSHOTS=1 cargo test -p agt-runtime model_input` 重新生成，并在评审中查看差异。
@@ -100,8 +111,9 @@ Run 进行中，同一会话的新消息作为 steering 或 follow-up 进入时�
 
 | 场景 | 旧格式消息部分 | 新格式消息部分 | 其中 system |
 | --- | --- | --- | --- |
-| 私聊，1 条消息 | ~521 | ~556 | ~514 |
-| 群聊，2 条历史 | ~621 | ~601 | ~518 |
-| 群聊，20 条历史 | ~1496 | ~972 | ~518 |
+| 私聊，1 条消息 | ~521 | ~567 | ~525 |
+| 群聊，2 条历史 | ~621 | ~612 | ~529 |
+| 群聊，20 条历史 | ~1496 | ~983 | ~529 |
+| 同伴消息的参与判断（含工具 Schema） | ~1182 | ~864 | ~544 |
 
 短对话的总量与原来接近，因为执行协议仍是主要部分，只是从 user 移到了可缓存的 system。每条历史消息从约 40 token 的 JSON 对象降为约 12 token 的一行，历史越长，节省越多。同一场景中工具 Schema 约 2500 token（20 个工具），显式任务中约 6900 token（44 个工具），是请求中占比最大的部分，后续另行优化。

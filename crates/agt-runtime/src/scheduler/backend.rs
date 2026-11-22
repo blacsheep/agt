@@ -120,11 +120,11 @@ impl ScheduledEngine {
         store: &mut ScheduleStore,
         task: &mut ScheduledTask,
         model: &mut dyn ModelClient,
-        input: &str,
+        view: &crate::ModelView,
         active: &[String],
     ) -> Result<()> {
         match self {
-            Self::Native(agent) => decision::evaluate(store, task, model, agent, input, active),
+            Self::Native(agent) => decision::evaluate(store, task, model, agent, view, active),
             Self::Harness => unreachable!("Harness participation is resolved during admission"),
         }
     }
