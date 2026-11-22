@@ -3,7 +3,10 @@
 
 Prompt words choose the scenario: TOOL calls the first agt tool over the mounted
 HTTP MCP server, PERMISSION asks to run a command, HANG waits for session/cancel,
-FAIL stops with a refusal.
+FAIL stops with a refusal. Arguments change what it offers: --load-only offers
+session/load instead of session/resume (and replays history), --no-restore offers
+neither, --no-effort has no reasoning_effort option, --acp-version N answers with
+another protocol version.
 """
 import json, sys, pathlib, urllib.request
 
@@ -31,14 +34,29 @@ def read():
 
 
 def options():
+    effort = [] if "--no-effort" in sys.argv else [
+        {"id": "reasoning_effort", "name": "Reasoning effort", "category": "thought_level", "type": "select",
+         "currentValue": state["effort"],
+         "options": [{"value": v, "name": v.title()} for v in ["off", "low", "high", "max"]]}]
     return [
         {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": state["model"],
          "options": [{"group": "deepseek-official", "name": "DeepSeek", "options": [
              {"value": json.dumps(m), "name": m[1]} for m in MODELS]}]},
-        {"id": "reasoning_effort", "name": "Reasoning effort", "category": "thought_level", "type": "select",
-         "currentValue": state["effort"],
-         "options": [{"value": v, "name": v.title()} for v in ["off", "low", "high", "max"]]},
-    ]
+    ] + effort
+
+
+def capabilities():
+    sessions = {"close": {}, "list": {}}
+    if "--load-only" not in sys.argv and "--no-restore" not in sys.argv:
+        sessions["resume"] = {}
+    return {"mcpCapabilities": {"http": True}, "loadSession": "--load-only" in sys.argv,
+            "sessionCapabilities": sessions}
+
+
+def version():
+    if "--acp-version" in sys.argv:
+        return int(sys.argv[sys.argv.index("--acp-version") + 1])
+    return 1
 
 
 def mcp(message):
@@ -69,10 +87,9 @@ while True:
     v = read()
     method, params, rid = v.get("method"), v.get("params", {}), v.get("id")
     if method == "initialize":
-        emit({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1,
+        emit({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": version(),
               "agentInfo": {"name": "deepseek-harness-acp", "version": "0.0.1"},
-              "agentCapabilities": {"mcpCapabilities": {"http": True},
-                                    "sessionCapabilities": {"close": {}, "list": {}, "resume": {}}},
+              "agentCapabilities": capabilities(),
               "authMethods": [{"id": "api-key", "name": "API Key"}] if "--require-auth" in sys.argv else []}})
     elif method == "authenticate":
         state["authenticated"] = params["methodId"] == "api-key"
@@ -82,8 +99,14 @@ while True:
     elif method == "session/new":
         tools = mount(params["mcpServers"])
         emit({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "acp-session-1", "configOptions": options()}})
-    elif method == "session/resume":
+    elif method == "session/resume" and "resume" in capabilities()["sessionCapabilities"]:
         tools = mount(params["mcpServers"])
+        emit({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": options()}})
+    elif method == "session/load" and capabilities()["loadSession"]:
+        tools = mount(params["mcpServers"])
+        # Loading replays the earlier conversation before answering.
+        update(params["sessionId"], {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "old question"}})
+        update(params["sessionId"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "REPLAYED old answer"}})
         emit({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": options()}})
     elif method == "session/set_config_option":
         state["model" if params["configId"] == "model" else "effort"] = params["value"]

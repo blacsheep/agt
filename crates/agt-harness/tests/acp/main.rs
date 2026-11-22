@@ -379,3 +379,80 @@ fn a_custom_acp_agent_gets_its_arguments_and_auth_method() {
         assert!(config.validate().is_err(), "{engine}");
     }
 }
+
+fn run_with(config: &HarnessConfig, thread: Option<&str>) -> anyhow::Result<(String, String)> {
+    let mut preview = String::new();
+    let mut engine = agt_harness::connect(config, &mut |_| Ok(())).unwrap();
+    let output = engine.execute(
+        config,
+        Execution {
+            input: "hello",
+            instructions: "role",
+            thread,
+            tools: &[],
+        },
+        &mut |e| {
+            if let Event::Text(t) = e {
+                preview.push_str(t);
+            }
+            Ok(())
+        },
+        &mut |_, _| unreachable!(),
+        None,
+    )?;
+    Ok((output, preview))
+}
+
+#[test]
+fn an_earlier_session_is_continued_only_as_the_agent_offers() {
+    // Only session/load: history is replayed, but never shown or returned as new output.
+    let (dir, mut config) = fixture();
+    config.engine = "acp".into();
+    config.args = vec!["--load-only".into()];
+    let (output, preview) = run_with(&config, Some("acp-session-9")).unwrap();
+    assert!(output.ends_with("session:acp-session-9"), "{output}");
+    assert!(!output.contains("REPLAYED") && !preview.contains("REPLAYED"));
+    let frames = protocol(&dir);
+    assert!(frames.iter().any(|f| f["method"] == "session/load"));
+    assert!(!frames.iter().any(|f| f["method"] == "session/resume"));
+
+    // Neither: refuse instead of starting a new session that pretends to continue.
+    let (dir, mut config) = fixture();
+    config.engine = "acp".into();
+    config.args = vec!["--no-restore".into()];
+    let error = run_with(&config, Some("acp-session-9"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("cannot continue session acp-session-9"),
+        "{error}"
+    );
+    assert!(!protocol(&dir).iter().any(|f| f["method"] == "session/new"));
+    // A new session still works.
+    assert!(run_with(&config, None).is_ok());
+}
+
+#[test]
+fn settings_the_agent_cannot_apply_are_refused() {
+    let (_dir, mut config) = fixture();
+    config.engine = "acp".into();
+    config.args = vec!["--no-effort".into()];
+    // Without a setting, the missing option does not matter.
+    assert!(run_with(&config, None).is_ok());
+    config.reasoning_effort = Some("max".into());
+    let error = run_with(&config, None).unwrap_err().to_string();
+    assert!(
+        error.contains("offers no reasoning_effort option") && error.contains("\"max\""),
+        "{error}"
+    );
+}
+
+#[test]
+fn another_protocol_version_is_refused() {
+    let (_dir, mut config) = fixture();
+    config.engine = "acp".into();
+    config.args = vec!["--acp-version".into(), "2".into()];
+    let error = run_with(&config, None).unwrap_err().to_string();
+    assert!(error.contains("ACP version 2"), "{error}");
+    assert!(agt_harness::test(&config).is_err());
+}
