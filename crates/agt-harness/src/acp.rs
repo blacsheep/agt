@@ -1,8 +1,9 @@
 //! Agent Client Protocol (ACP v1) engines, such as DeepSeek Harness.
 //!
-//! One process per turn: `initialize`, then `session/new` or `session/resume`
-//! with agt's tools mounted as a loopback HTTP MCP server, then one
-//! `session/prompt`. Permission requests go to agt's approval flow.
+//! One process per turn: `initialize`, then `session/new`, or for an earlier session
+//! `session/resume` or `session/load` as the agent's capabilities allow, with agt's
+//! tools mounted as a loopback HTTP MCP server, then one `session/prompt`.
+//! Permission requests go to agt's approval flow.
 use crate::mcp_http::Bridge;
 use crate::process::Lines;
 use crate::{
@@ -41,6 +42,33 @@ impl Launch {
         }
     }
 }
+
+/// How an agent can continue an earlier session, from its `initialize` result.
+#[derive(Debug, PartialEq, Eq)]
+enum Restore {
+    /// `session/resume`: continue without replaying history.
+    Resume,
+    /// `session/load`: the agent replays history as notifications first.
+    Load,
+    /// Neither: an earlier session cannot be continued.
+    Unsupported,
+}
+
+impl Restore {
+    fn of(info: &Value) -> Self {
+        let capabilities = &info["agentCapabilities"];
+        if capabilities["sessionCapabilities"]["resume"].is_object() {
+            Self::Resume
+        } else if capabilities["loadSession"] == true {
+            Self::Load
+        } else {
+            Self::Unsupported
+        }
+    }
+}
+
+/// The ACP version agt speaks; an agent that answers with another one is refused.
+const PROTOCOL_VERSION: u64 = 1;
 
 pub(crate) struct Acp {
     launch: Launch,
@@ -131,6 +159,13 @@ impl Acp {
                 "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}),
             event,
         )?;
+        if info["protocolVersion"].as_u64() != Some(PROTOCOL_VERSION) {
+            bail!(
+                "{} speaks ACP version {}; agt supports version {PROTOCOL_VERSION}",
+                self.launch.name,
+                info["protocolVersion"]
+            );
+        }
         self.auth_methods = info["authMethods"]
             .as_array()
             .into_iter()
@@ -187,15 +222,27 @@ impl Acp {
             Duration::from_secs(harness.timeout_seconds),
         )?;
         let mut turn = Turn::default();
+        let mut closable = false;
         let result = (|| -> Result<String> {
-            self.start(harness, event)?;
+            let info = self.start(harness, event)?;
+            closable = info["agentCapabilities"]["sessionCapabilities"]["close"].is_object();
             let cwd = harness.working_directory.to_string_lossy().to_string();
             let servers = json!([{"type":"http","name":"agt","url":bridge.url,
                 "headers":[{"name":"authorization","value":format!("Bearer {}", bridge.token)}]}]);
             let session = match execution.thread {
                 Some(id) => {
+                    // A replayed history arrives as notifications while `call` waits,
+                    // and `call` drops them: it is never published again.
+                    let method = match Restore::of(&info) {
+                        Restore::Resume => "session/resume",
+                        Restore::Load => "session/load",
+                        Restore::Unsupported => bail!(
+                            "{} cannot continue session {id}: it offers neither session/resume nor session/load. Reset this conversation's context to start a new session.",
+                            self.launch.name
+                        ),
+                    };
                     let response = self.call(
-                        "session/resume",
+                        method,
                         json!({"sessionId":id,"cwd":cwd,"mcpServers":servers}),
                         event,
                     )?;
@@ -263,7 +310,7 @@ impl Acp {
             }
         }
         // Closing makes the session resumable by the next process.
-        if !turn.session.is_empty() {
+        if closable && !turn.session.is_empty() {
             let session = turn.session.clone();
             let _ = self.send_request("session/close", json!({"sessionId":session}));
         }
@@ -292,6 +339,13 @@ impl Acp {
                 .and_then(|o| o.iter().find(|o| o["id"] == id))
                 .cloned()
             else {
+                // A setting the agent cannot apply is refused, not silently dropped.
+                if let Some(wanted) = wanted {
+                    bail!(
+                        "{} offers no {id} option, so the harness's {id} {wanted:?} cannot be applied; remove it from the harness",
+                        self.launch.name
+                    );
+                }
                 continue;
             };
             let choices = choices(&option["options"]);
@@ -642,4 +696,20 @@ pub(crate) fn capabilities(engine: &str) -> Value {
     json!({"engine":engine,"operations":["status","interactive_approval"],
         "approval_requests":["session/request_permission"],
         "unsupported":["models","rename","compact","skills","mcp","review","diff","fork","import"]})
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+
+    #[test]
+    fn resume_is_preferred_then_load_then_nothing() {
+        let both =
+            json!({"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}});
+        assert_eq!(Restore::of(&both), Restore::Resume);
+        let load = json!({"agentCapabilities":{"loadSession":true,"sessionCapabilities":{}}});
+        assert_eq!(Restore::of(&load), Restore::Load);
+        let none = json!({"agentCapabilities":{"sessionCapabilities":{"resume":null}}});
+        assert_eq!(Restore::of(&none), Restore::Unsupported);
+    }
 }
