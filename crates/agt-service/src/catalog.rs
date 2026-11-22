@@ -158,6 +158,62 @@ pub fn hosted_name(name: &str) -> String {
     format!("{HOSTED_PREFIX}{name}")
 }
 
+/// Who reads a tool description. Each caller sees only the rules that hold for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audience {
+    /// A Native agent run.
+    Native,
+    /// A Harness engine reaching the tools through AGT's MCP bridge.
+    Harness,
+    /// CLI listings and MCP clients: every rule, for any caller.
+    Everyone,
+}
+
+const AUDIENCE_TAGS: [(&str, Audience); 3] = [
+    ("native", Audience::Native),
+    ("harness", Audience::Harness),
+    ("cli", Audience::Everyone),
+];
+
+/// Render a description for one audience. A description may hold self-contained
+/// `<native>…</native>`, `<harness>…</harness>` and `<cli>…</cli>` sentences; the first
+/// two reach that engine, `<cli>` reaches only CLI listings and MCP clients, and
+/// `Everyone` gets all of them. Untagged text reaches every audience.
+pub fn describe_for(text: &str, audience: Audience) -> String {
+    if !AUDIENCE_TAGS
+        .iter()
+        .any(|(tag, _)| text.contains(&format!("<{tag}>")))
+    {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((start, tag, target)) = AUDIENCE_TAGS
+        .iter()
+        .filter_map(|(tag, target)| rest.find(&format!("<{tag}>")).map(|i| (i, *tag, *target)))
+        .min_by_key(|(i, _, _)| *i)
+    {
+        out.push_str(&rest[..start]);
+        let open = format!("<{tag}>");
+        let close = format!("</{tag}>");
+        let body_start = start + open.len();
+        let body_len = rest[body_start..]
+            .find(&close)
+            .unwrap_or_else(|| panic!("unclosed {open} in tool description"));
+        if audience == Audience::Everyone || audience == target {
+            out.push_str(&rest[body_start..body_start + body_len]);
+        }
+        rest = &rest[body_start + body_len + close.len()..];
+    }
+    out.push_str(rest);
+    // A dropped sentence leaves its neighbours' spacing behind.
+    let mut text = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for gap in [" .", " ,", " ;"] {
+        text = text.replace(gap, &gap[1..]);
+    }
+    text
+}
+
 /// Rewrite bare framework tool names in model-facing text to the names a hosted
 /// engine actually exposes, so descriptions never point at an uncallable tool.
 pub fn hosted_text(text: &str) -> String {
@@ -182,6 +238,27 @@ pub fn hosted_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_audience_sees_only_its_own_rules() {
+        let text = "Send it. <native>Native replies here.</native> <harness>Harness replies there.</harness> Then wait.<cli> CLI calls name a conversation.</cli>";
+        assert_eq!(
+            describe_for(text, Audience::Native),
+            "Send it. Native replies here. Then wait."
+        );
+        assert_eq!(
+            describe_for(text, Audience::Harness),
+            "Send it. Harness replies there. Then wait."
+        );
+        assert_eq!(
+            describe_for(text, Audience::Everyone),
+            "Send it. Native replies here. Harness replies there. Then wait. CLI calls name a conversation."
+        );
+        assert_eq!(
+            describe_for("Plain [[silent]] text.", Audience::Native),
+            "Plain [[silent]] text."
+        );
+    }
 
     #[test]
     fn hosted_text_prefixes_only_whole_tool_names() {

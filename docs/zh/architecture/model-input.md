@@ -103,6 +103,10 @@ Run 进行中，同一会话的新消息作为 steering 或 follow-up 进入时�
 
 判断工具 `participation_decision` 的 Schema、可选动作和结果校验没有变化。
 
+## 工具描述
+
+框架工具（`framework_*`）的描述定义在 agt-service，Native、Harness（经 MCP bridge）、`agt tool list` 和 stdio MCP 客户端读取的是同一份。只对某一类调用方成立的句子用 `<native>…</native>`、`<harness>…</harness>`、`<cli>…</cli>` 标出：Native 和 Harness 只看到无标记的文本和自己的那部分；`<cli>`（例如人从 CLI 调用时必须提供的参数）只出现在 CLI 列表和 MCP 客户端中；CLI 列表和 MCP 客户端看到全部内容。工具名、参数结构和权限校验对所有调用方相同。渲染位于 `catalog::describe_for`，`ToolService::schemas_for` 按受众返回。
+
 ## 测试与度量
 
 `scheduler/tests/model_input_tests.rs` 为私聊、群聊、长历史群聊、同伴消息的参与判断与执行、显式任务、Harness 群聊文本保存快照，位于 `scheduler/tests/snapshots/`，并估算每次调用中消息与工具 Schema 的 token 数。修改输入格式后，用 `AGT_UPDATE_SNAPSHOTS=1 cargo test -p agt-runtime model_input` 重新生成，并在评审中查看差异。
@@ -116,4 +120,4 @@ Run 进行中，同一会话的新消息作为 steering 或 follow-up 进入时�
 | 群聊，20 条历史 | ~1496 | ~983 | ~529 |
 | 同伴消息的参与判断（含工具 Schema） | ~1182 | ~864 | ~544 |
 
-短对话的总量与原来接近，因为执行协议仍是主要部分，只是从 user 移到了可缓存的 system。每条历史消息从约 40 token 的 JSON 对象降为约 12 token 的一行，历史越长，节省越多。同一场景中工具 Schema 约 2500 token（20 个工具），显式任务中约 6900 token（44 个工具），是请求中占比最大的部分，后续另行优化。
+短对话的总量与原来接近，因为执行协议仍是主要部分，只是从 user 移到了可缓存的 system。每条历史消息从约 40 token 的 JSON 对象降为约 12 token 的一行，历史越长，节省越多。同一场景中工具 Schema 约 2500 token（20 个工具），显式任务中约 6800 token（44 个工具），是请求中占比最大的部分。其中描述约占六成、参数结构约占四成；描述大多是契约与安全规则，按受众拆分后只减少约 1%–2%，进一步减少需要按场景决定挂载哪些工具。

@@ -115,7 +115,7 @@ impl PreparedHarness {
             .map_err(error)?;
         let tools: Vec<_> = service
             .as_ref()
-            .map(|s| s.schemas())
+            .map(|s| s.schemas_for(agt_service::catalog::Audience::Harness))
             .unwrap_or_default()
             .into_iter()
             .filter(|s| {
