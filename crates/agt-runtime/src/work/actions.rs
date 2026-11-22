@@ -86,10 +86,10 @@ impl TaskControl {
                         WorkState::Failed { .. }
                             | WorkState::Canceled { .. }
                             | WorkState::Interrupted { .. }
-                    ) && !item
+                    ) && item
                         .resolution
                         .as_ref()
-                        .is_some_and(|r| r.outcome == "failed")
+                        .is_none_or(|r| r.outcome != "failed")
                     {
                         bail!(
                             "retry requires known failure or cancellation; verify unknown effects first"
@@ -225,8 +225,8 @@ impl TaskControl {
             let im = open_im(&self.home)?;
             member(&im, &item.request.report_to, self.actor.principal.as_str())?;
             let human = self.human_manager(&im)?;
-            if (!human && self.task.is_none())
-                || (!human && item.request.requester != self.actor.principal.as_str())
+            if !human
+                && (self.task.is_none() || item.request.requester != self.actor.principal.as_str())
             {
                 bail!("only hosted requester or human Manager may answer");
             }
