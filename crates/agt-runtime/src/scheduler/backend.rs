@@ -7,20 +7,9 @@ use crate::{
 };
 use agt_core::CancellationToken;
 use agt_im::ImStore;
-use agt_service::ResponsePolicy;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::path::Path;
-
-/// `mentioned` means mentioned, whoever sends the message; only `all` weighs every
-/// message. Harness agents never weigh messages, so they answer mentions only.
-pub(super) fn response_policy(engine: EngineKind, policy: ResponsePolicy) -> ResponsePolicy {
-    if engine == EngineKind::Harness && policy != ResponsePolicy::Manual {
-        ResponsePolicy::Mentioned
-    } else {
-        policy
-    }
-}
 
 /// Harness only executes direct/mentioned messages; it does not use native triage.
 pub(super) fn admit_participation(
@@ -28,7 +17,7 @@ pub(super) fn admit_participation(
     store: &mut ScheduleStore,
     task: &mut ScheduledTask,
 ) -> Result<bool> {
-    if engine == EngineKind::Harness && task.state == TaskState::Evaluating {
+    if !crate::routing::decides(engine) && task.state == TaskState::Evaluating {
         task.ready_external_reply();
         store.update(task, now_ms())?;
         return Ok(true);

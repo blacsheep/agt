@@ -13,6 +13,7 @@ mod harness_sessions;
 mod model_input;
 pub use model_input::ModelView;
 mod permission;
+mod routing;
 mod run_inputs;
 mod string_enum;
 pub use harness_sessions::{

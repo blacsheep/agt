@@ -50,7 +50,7 @@ pub(super) fn prepare(
     let mut batch_bytes = 0;
     for id in &task.triggers {
         let message = messaging.im.get_message(&MessageId::new(id.as_str()))?;
-        let effective_policy = backend::response_policy(engine, policy);
+        let effective_policy = policy.effective(engine == EngineKind::Harness);
         eligible |= messaging.may_respond(&message, effective_policy)?;
         if message.deleted_at.is_none() {
             let item = crate::conversation_context::message_item(&message, &zone);

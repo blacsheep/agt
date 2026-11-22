@@ -101,7 +101,11 @@ pub(crate) fn scan_inputs(home: &Path, store: &mut ScheduleStore) -> Result<()> 
                     through_seq: message.seq,
                     usage_epoch: 0,
                     triggers: vec![message.id.to_string()],
-                    decision_required: route.is_none() && peer && !mentioned,
+                    decision_required: crate::routing::needs_decision(
+                        route.is_some(),
+                        !peer,
+                        mentioned,
+                    ),
                     quiet: false,
                     due_at: message.created_at,
                     deadline: now + 60_000,

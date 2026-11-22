@@ -212,22 +212,18 @@ impl Messaging {
     ) -> Result<bool> {
         self.member(&message.conversation_id)?;
         let conversation = self.im.get_conversation(&message.conversation_id)?;
-        if message.deleted_at.is_some()
-            || conversation.state != ConversationState::Active
-            || policy == crate::ResponsePolicy::Manual
-        {
+        if message.deleted_at.is_some() || conversation.state != ConversationState::Active {
             return Ok(false);
         }
-        Ok(policy == crate::ResponsePolicy::All
-            || conversation.kind == ConversationKind::Direct
-            || message
-                .metadata
-                .get("mentions")
-                .and_then(|v| v.as_array())
-                .is_some_and(|values| {
-                    values
-                        .iter()
-                        .any(|v| v.as_str() == Some(self.actor.principal.as_str()))
-                }))
+        let mentioned = message
+            .metadata
+            .get("mentions")
+            .and_then(|v| v.as_array())
+            .is_some_and(|values| {
+                values
+                    .iter()
+                    .any(|v| v.as_str() == Some(self.actor.principal.as_str()))
+            });
+        Ok(policy.admits(conversation.kind == ConversationKind::Direct, mentioned))
     }
 }

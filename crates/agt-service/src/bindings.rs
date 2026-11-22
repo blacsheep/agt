@@ -14,6 +14,29 @@ pub enum ResponsePolicy {
     Manual,
 }
 
+impl ResponsePolicy {
+    /// Whether a message may be answered at all. `mentioned` means mentioned, whoever
+    /// sends the message, plus everything in a direct chat; only `all` takes every
+    /// message, and `manual` none.
+    pub fn admits(self, direct: bool, mentioned: bool) -> bool {
+        match self {
+            Self::Manual => false,
+            Self::All => true,
+            Self::Mentioned => direct || mentioned,
+        }
+    }
+
+    /// A Harness agent never weighs messages it was not addressed by, so `all` acts as
+    /// `mentioned` for it.
+    pub fn effective(self, harness: bool) -> Self {
+        if harness && self == Self::All {
+            Self::Mentioned
+        } else {
+            self
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
@@ -76,9 +99,7 @@ impl BindingStore {
                 .config;
             harness.validate()?;
             binding.working_directory = harness.working_directory;
-            if binding.policy == ResponsePolicy::All {
-                binding.policy = ResponsePolicy::Mentioned;
-            }
+            binding.policy = binding.policy.effective(true);
         }
         binding.agent = format!("{category}/{name}");
         let im = ImStore::open(crate::database_path(&self.home, "im", "im.db")?)?;
