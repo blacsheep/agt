@@ -34,7 +34,11 @@ pub(crate) fn execute(
         store.update(&task, now_ms())?;
         return Ok(());
     }
-    let Some((input, active)) = prepare_input(
+    let Some(Prepared {
+        input,
+        active,
+        view,
+    }) = prepare_input(
         home,
         &mut store,
         &mut task,
@@ -61,6 +65,7 @@ pub(crate) fn execute(
         .saturating_add(1)
         .min(u64::from(u32::MAX)) as u32;
     let mut request = RunRequest::new(&binding.agent, input);
+    request.model_view = view;
     request.request_key = if !task.work_notification {
         task.work_id
             .as_ref()
@@ -99,6 +104,14 @@ pub(crate) fn execute(
     )
 }
 
+/// A claimed task's input: the scheduling envelope recorded with the Run, the members
+/// working now, and what a Native model is shown.
+struct Prepared {
+    input: String,
+    active: Vec<String>,
+    view: Option<crate::ModelView>,
+}
+
 fn prepare_input(
     home: &Path,
     store: &mut ScheduleStore,
@@ -107,7 +120,7 @@ fn prepare_input(
     engine: &ScheduledEngine,
     model: &mut dyn ModelClient,
     token: &CancellationToken,
-) -> Result<Option<(String, Vec<String>)>> {
+) -> Result<Option<Prepared>> {
     let Some(context) =
         engine.prepare_context(home, store, task, &admitted.messaging.im, model, token)?
     else {
@@ -129,6 +142,7 @@ fn prepare_input(
         crate::conversation_instructions::execution(task.work_id.is_some(), task.work_notification);
     let report_obligation = crate::work::notification_obligation(home, store, task)?;
     let zone = crate::clock::zone(&agt_config::RuntimeConfig::load(home)?);
+    let now = crate::clock::local(now_ms(), &zone);
     let input = ordered_input(&[
         // Same on every call in this conversation.
         ("instruction", json!(instruction)),
@@ -142,17 +156,42 @@ fn prepare_input(
             "context_reset_through_seq",
             context["reset_through_seq"].clone(),
         ),
-        ("history", history),
+        ("history", history.clone()),
         // Different on every call.
         ("report_obligation", json!(report_obligation)),
         ("last_decision", json!(task.reason)),
         ("presence", json!(presence)),
         ("trigger", json!({"id": admitted.trigger.id})),
         ("messages", json!(admitted.batch)),
-        ("now", json!(crate::clock::local(now_ms(), &zone))),
+        ("now", json!(now)),
     ]);
-    engine.validate_input(&input)?;
-    Ok(Some((input, active)))
+    // Native models see sectioned text; the envelope above stays the Run's record.
+    // Harness engines render their own turn input from the envelope.
+    let view = match engine {
+        ScheduledEngine::Native(_) => Some(crate::ModelView {
+            instructions: crate::model_input::instructions(
+                &admitted.messaging.im,
+                task,
+                &instruction,
+                crate::clock::zone_name(&zone),
+            )?,
+            input: crate::model_input::input(&crate::model_input::Turn {
+                summary: context["summary"].as_str().unwrap_or(""),
+                history: history.as_array().map(Vec::as_slice).unwrap_or(&[]),
+                report_obligation: report_obligation.as_ref(),
+                last_decision: crate::model_input::last_decision(task),
+                messages: &admitted.batch,
+                now: &now,
+            }),
+        }),
+        ScheduledEngine::Harness => None,
+    };
+    engine.validate_input(&input, view.as_ref())?;
+    Ok(Some(Prepared {
+        input,
+        active,
+        view,
+    }))
 }
 
 /// A JSON object whose fields keep the given order. Model providers reuse a cached

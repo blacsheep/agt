@@ -27,6 +27,7 @@
 | [调度器](scheduler.md) | 讨论如何授权、判断、排队、限额和恢复？ |
 | [Native 执行循环](native-loop.md) | 一次 Native Run 内的回合、输入和工具阶段如何推进？ |
 | [上下文管理](context.md) | 上下文如何预算、压缩、摘要和重置？ |
+| [模型输入格式](model-input.md) | Native 模型在一次调度执行中看到什么？调度信封与模型视图如何分开？ |
 | [Harness](harness.md) | Codex 如何接入、恢复、取消并维护执行租约？ |
 | [权限审批](permissions.md) | 工具调用与引擎审批如何决定、等待和回传？ |
 | [共享资源管理](resources.md) | 资源写入契约、版本检查和锁是什么？ |

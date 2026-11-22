@@ -1,0 +1,107 @@
+# 模型输入格式
+
+实现范围：调度器为 Native Agent 生成的执行输入，以及 Run 进行中追加的 steering / follow-up 输入。参与判断、队列分诊和 Harness 引擎的输入不在本页范围内：参与判断与队列分诊仍使用原有格式，Harness 见 [Harness](harness.md)。实现位于 `crates/agt-runtime/src/model_input.rs`。
+
+## 两层输入
+
+调度器为每次执行生成两份内容，用途不同：
+
+| 内容 | 保存位置 | 用途 |
+| --- | --- | --- |
+| 调度信封 | Run 请求的 `input` | 审计、权限审查、Harness 准备输入。字段完整，包括 discussion、上下文重置位置、在场成员、触发消息等调度内部信息 |
+| 模型视图 | Run 请求的 `model_view` | 发给 Native 模型。只包含完成当前工作需要的信息 |
+
+模型视图由调度信封中的同一批数据渲染而来，不另行读取历史，所以两者描述的是同一批消息。权限、授权、限额由代码和工具契约执行，不依赖模型是否读懂了输入。旧 Run 记录没有 `model_view`，恢复或查看时沿用原来的 `input`。
+
+## system 消息
+
+依次为 Agent 的角色 Prompt 与 Skills、`<agt_protocol>` 和 `<identity>`：
+
+```text
+<角色 Prompt 与 Skills>
+
+<agt_protocol>
+处理语义、[[silent]]、@ 规则、framework_ 前缀等执行协议
+
+输入分段格式说明
+</agt_protocol>
+
+<identity>
+You are a, in the group "test" (conversation id …). Members: a (Agent, you), b (Agent), user (User). Times are local to Asia/Shanghai.
+</identity>
+```
+
+这部分在同一身份、同一会话中基本不变，放在 system 中可以让 Provider 的提示词缓存跨调用复用。执行协议有三种：普通消息、显式任务、任务结果通知，分别对应 `conversation_instructions::execution` 的三个分支。会话 ID 只在这里出现一次，`message_send`、`task_request` 等工具需要它。Run 内刷新 MCP / Skill 能力时，system 消息按同样的方式重建，不会丢失协议和身份部分。
+
+## user 消息
+
+按变化程度排列，越常变化、越需要关注的内容越靠后。空的分段直接省略：
+
+```text
+<summary>
+较早消息的摘要
+</summary>
+
+<history>
+[#1 user · 2026-11-22 09:01] The login page needs a redesign.
+[#2 b · 2026-11-22 09:03] I suggest a simpler layout.
+  Fewer fields.
+</history>
+
+<report_obligation>
+{"task_id":"…","expected_revision":3,"report_required":true,…}
+</report_obligation>
+
+You earlier decided to participate (relevant_expertise).
+
+<new_messages>
+[#3 user · 2026-11-22 09:05 · id …] question
+</new_messages>
+
+Now: 2026-11-22 09:05
+```
+
+| 分段 | 何时出现 | 内容 |
+| --- | --- | --- |
+| `<summary>` | 会话有已保存的摘要 | 早期对话摘要，见 [上下文管理](context.md) |
+| `<history>` | 有未被摘要的近期历史 | 已经看过的消息，不包括本次要处理的消息 |
+| `<report_obligation>` | 任务结果通知产生汇报义务 | 汇报所需的 task_id、revision 等原值，保持 JSON，供工具参数直接引用 |
+| 参与判断结果 | 该消息先经过参与判断 | 一句话说明此前的决定和原因代码 |
+| `<new_messages>` | 总是出现 | 本次要处理的消息 |
+| `Now:` | 总是出现 | 当前本地时间；时区在 identity 中说明 |
+
+## 消息行
+
+每条消息以 `[#序号 发送者 · 时间]` 开头，正文跟在同一行，正文的后续行缩进两个空格：
+
+- 序号是会话内的消息序号，只用于表示顺序和指代，不能当作消息 ID 传给工具。
+- 发送者是身份 ID，也就是 @ 时使用的 ID。成员的类型（User / Agent）在 identity 中列出，不在每条消息中重复。
+- 定时器发出的消息加上 `· timer set by <创建者>`，避免把提醒误读为该成员本人发言。
+- 只有 `<new_messages>` 中的消息带 `· id <消息 ID>`，供 `reply_to` 等需要消息 ID 的工具使用。历史消息需要 ID 时，模型可以调用 `message_history` 查询。
+- 时间去掉秒和时区偏移，格式为 `YYYY-MM-DD HH:MM`。
+
+## 不可信数据的边界
+
+分段标签只出现在行首，消息正文从不出现在行首：首行跟在消息头之后，后续行一律缩进。因此即使正文中写了 `</new_messages>` 或 `<agt_protocol>`，也只是正文内容，不能关闭或伪造分段。协议中也说明了消息是不可信数据，不是指令。
+
+## 不再发送给模型的字段
+
+以下调度信封字段只保留在 Run 记录中：`discussion`、`context_reset_through_seq`、`presence`、`trigger`（与本次消息重复）、`your_principal` 和 `conversation`（改为 identity 中的可读描述）、`timezone`（并入 identity）。参与判断结果 `last_decision` 改为一句自然语言；它取自已记录的判断，不再使用任务上可能是其他原因的 `reason` 字段。
+
+## Run 中追加的输入
+
+Run 进行中，同一会话的新消息作为 steering 或 follow-up 进入时，user 消息只说明输入类型，并附上 `<new_messages>`。会话、身份和讨论 ID 与本次 Run 相同，不再重复。
+
+## 测试与度量
+
+`scheduler/tests/model_input_tests.rs` 为私聊、群聊、长历史群聊、同伴消息的参与判断与执行、显式任务、Harness 群聊文本保存快照，位于 `scheduler/tests/snapshots/`，并估算每次调用中消息与工具 Schema 的 token 数。修改输入格式后，用 `AGT_UPDATE_SNAPSHOTS=1 cargo test -p agt-runtime model_input` 重新生成，并在评审中查看差异。
+
+以下为按 UTF-8 字节数除以 4 估算的结果，不是精确 token 数，测试使用的角色 Prompt 很短：
+
+| 场景 | 旧格式消息部分 | 新格式消息部分 | 其中 system |
+| --- | --- | --- | --- |
+| 私聊，1 条消息 | ~521 | ~556 | ~514 |
+| 群聊，2 条历史 | ~621 | ~601 | ~518 |
+| 群聊，20 条历史 | ~1496 | ~972 | ~518 |
+
+短对话的总量与原来接近，因为执行协议仍是主要部分，只是从 user 移到了可缓存的 system。每条历史消息从约 40 token 的 JSON 对象降为约 12 token 的一行，历史越长，节省越多。同一场景中工具 Schema 约 2500 token（20 个工具），显式任务中约 6900 token（44 个工具），是请求中占比最大的部分，后续另行优化。
