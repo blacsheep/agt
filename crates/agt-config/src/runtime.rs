@@ -17,6 +17,9 @@ pub struct RuntimeConfig {
 pub struct SchedulerConfig {
     pub concurrency: Option<usize>,
     pub parallel_work: bool,
+    /// Let a Native agent with task collaboration reorder two or more queued tasks with
+    /// one model call before starting the next; off keeps priority and FIFO order.
+    pub queue_triage: bool,
     pub replies_per_agent: Option<u32>,
     pub discussion_seconds: Option<u32>,
     pub model_steps: Option<u32>,
@@ -87,6 +90,7 @@ impl Default for SchedulerConfig {
         Self {
             concurrency: Some(3),
             parallel_work: false,
+            queue_triage: true,
             replies_per_agent: Some(100),
             discussion_seconds: Some(1800),
             model_steps: None,
@@ -230,6 +234,7 @@ impl RuntimeConfig {
             {"key":"permissions.review_timeout_seconds","default":30,"description":"审核模型超时（1–120 秒），超时转人工。","effective":"当前待审批及后续请求"},
             {"key":"permissions.request_timeout_seconds","default":600,"description":"Native 审批总等待秒数，超时取消执行。","effective":"后续请求；不延长已有请求"},
             {"key":"scheduler.parallel_work","default":false,"description":"允许双方显式声明 parallel 的独立工作任务在同一身份并行；普通聊天仍串行，共享资源声明仍互斥。模型需为会写入的同一资源使用一致的资源键。","effective":"调度器重启"},
+            {"key":"scheduler.queue_triage","default":true,"description":"挂载任务协作的 Native Agent 有两个及以上排队任务时，开始下一个前先调用一次模型排序（优先级、延后或排在某任务之后）。关闭后按优先级和先后顺序执行，不额外调用模型。","effective":"下一次领取任务"},
             {"key":"scheduler.concurrency","default":3,"description":"同时执行的任务总数；不含保存检查点后的等待。增大可减少排队，但增加模型与本机负载。null 不限。","effective":"调度器重启；CLI --concurrency 可覆盖"},
             {"key":"scheduler.replies_per_agent","default":100,"description":"每个身份在同一讨论中允许进入回复执行的次数，不是工具调用次数。null 不限。","effective":"调度器重启；已用次数保留"},
             {"key":"scheduler.discussion_seconds","default":1800,"description":"一次讨论授权的有效秒数，子任务共享授权。到期只阻止新执行（包括子任务、挂起恢复及通知处理），已经运行的任务可完成并投递结果；长流程可设 null。","effective":"新授权或显式续期；不追改已有到期时间"},
