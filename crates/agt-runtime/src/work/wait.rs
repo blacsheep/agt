@@ -17,7 +17,11 @@ pub(crate) enum Checkpoint {
         sent_messages: BTreeMap<String, String>,
         config_fingerprint: Option<String>,
     },
-    Codex {
+    /// Any Harness engine's session. `thread_id` is the engine's opaque session id. It
+    /// is stored as `codex`, its name when Codex was the only engine, so checkpoints
+    /// stay readable by older and newer agt alike.
+    #[serde(rename = "codex")]
+    External {
         session_record: String,
         thread_id: String,
         config_fingerprint: Option<String>,
@@ -315,4 +319,18 @@ pub(super) fn reconcile(
     }
     tx.commit()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod checkpoint_format_tests {
+    use super::Checkpoint;
+    use serde_json::json;
+
+    #[test]
+    fn external_checkpoints_keep_their_stored_name() {
+        let stored = json!({"engine":"codex","session_record":"s","thread_id":"t","config_fingerprint":null});
+        let checkpoint: Checkpoint = serde_json::from_value(stored.clone()).unwrap();
+        assert!(matches!(checkpoint, Checkpoint::External { .. }));
+        assert_eq!(serde_json::to_value(&checkpoint).unwrap(), stored);
+    }
 }
