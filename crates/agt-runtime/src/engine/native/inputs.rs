@@ -79,7 +79,8 @@ impl NativeRun<'_, '_> {
             // A new task may legitimately send the same text as the previous one.
             self.transcript.sent_messages.clear();
         }
-        let message = json!({"role":"user","content":input.content.to_string()});
+        let message =
+            json!({"role":"user","content":crate::model_input::run_input(&input.content)});
         // Pin additional requests through compaction just like the initial request.
         self.input_messages.push(message.clone());
         self.transcript.messages.push(message);

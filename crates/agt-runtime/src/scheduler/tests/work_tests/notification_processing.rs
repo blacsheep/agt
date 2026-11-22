@@ -95,16 +95,17 @@ impl ModelClient for ReportThenSilent {
     ) -> crate::Result<Value> {
         self.step += 1;
         if self.step == 1 {
-            let input: Value = messages
+            let obligation = messages
                 .iter()
                 .filter(|m| m["role"] == "user")
                 .find_map(|m| {
-                    serde_json::from_str::<Value>(m["content"].as_str()?)
-                        .ok()
-                        .filter(|v| v.get("report_obligation").is_some())
+                    crate::model_input::tests::section_json(
+                        m["content"].as_str()?,
+                        "report_obligation",
+                    )
                 })
                 .unwrap();
-            let obligation = &input["report_obligation"];
+            let obligation = &obligation;
             assert_eq!(obligation["report_required"], true);
             Ok(
                 json!({"role":"assistant","tool_calls":[{"id":"report","type":"function","function":{

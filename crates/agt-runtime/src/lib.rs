@@ -10,6 +10,8 @@ pub mod events;
 mod harness;
 mod harness_input;
 mod harness_sessions;
+mod model_input;
+pub use model_input::ModelView;
 mod permission;
 mod run_inputs;
 mod string_enum;
@@ -62,6 +64,10 @@ pub struct RunRequest {
     pub working_directory: std::path::PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger: Option<MessageTrigger>,
+    /// What a Native model is shown instead of `input`, for scheduled runs. `input`
+    /// keeps the full scheduling envelope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_view: Option<ModelView>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
@@ -82,6 +88,7 @@ impl RunRequest {
             max_steps: 0,
             working_directory: std::path::PathBuf::from("."),
             trigger: None,
+            model_view: None,
         }
     }
 

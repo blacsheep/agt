@@ -91,16 +91,22 @@ fn uuid_at(b: &[u8], i: usize) -> Option<usize> {
     (ok && bounded).then_some(36)
 }
 
-/// `2026-11-22T13:42:00+08:00` as written by `clock::local`.
+/// `2026-11-22T13:42:00+08:00` as written by `clock::local`, or the
+/// `2026-11-22 13:42` that models are shown.
 fn time_at(b: &[u8], i: usize) -> Option<usize> {
-    let s = b.get(i..i + 25)?;
-    let pattern = b"dddd-dd-ddTdd:dd:dd+dd:dd";
-    let ok = s.iter().zip(pattern).all(|(c, p)| match p {
-        b'd' => c.is_ascii_digit(),
-        b'+' => *c == b'+' || *c == b'-',
-        p => c == p,
-    });
-    ok.then_some(25)
+    let matches = |pattern: &[u8]| {
+        b.get(i..i + pattern.len()).is_some_and(|s| {
+            s.iter().zip(pattern).all(|(c, p)| match p {
+                b'd' => c.is_ascii_digit(),
+                b'+' => *c == b'+' || *c == b'-',
+                p => c == p,
+            })
+        })
+    };
+    [&b"dddd-dd-ddTdd:dd:dd+dd:dd"[..], &b"dddd-dd-dd dd:dd"[..]]
+        .into_iter()
+        .find(|p| matches(p))
+        .map(<[u8]>::len)
 }
 
 /// Indent JSON text without reordering its keys: the field order is part of what the
@@ -311,6 +317,36 @@ fn model_input_group_with_history() {
 }
 
 #[test]
+fn model_input_long_group_history() {
+    let (home, user, chat) = fixture();
+    fixed_zone(home.path());
+    let peer = speaker(home.path(), "b");
+    for n in 0..20 {
+        let (who, body) = if n % 2 == 0 {
+            (
+                &user,
+                format!("Step {n}: please check the order service logs for errors."),
+            )
+        } else {
+            (
+                &peer,
+                format!("Step {n}: checked, no errors in the last hour."),
+            )
+        };
+        who.call(
+            "message_send",
+            json!({"conversation":chat,"body":body,"request_key":format!("h{n}")}),
+        )
+        .unwrap();
+    }
+    let mut scheduler = begin(home.path(), &user, &chat);
+    let task = claim(&mut scheduler, "a");
+    let mut model = Recorder::new(vec![]);
+    execute(home.path(), task, &mut model, &CancellationToken::new()).unwrap();
+    snapshot(home.path(), "native_long_group_history", &model.calls);
+}
+
+#[test]
 fn model_input_peer_participation_then_reply() {
     let (home, user, chat) = fixture();
     fixed_zone(home.path());
@@ -385,8 +421,10 @@ fn snapshot_normalizer_is_stable() {
     let a = "0f8fad5b-d9cb-469f-a165-70867728950e";
     let b = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
     assert_eq!(
-        norm.text(&format!("{a} {b} {a} at 2026-11-22T13:42:00+08:00")),
-        "<id1> <id2> <id1> at <time>"
+        norm.text(&format!(
+            "{a} {b} {a} at 2026-11-22T13:42:00+08:00 or 2026-11-22 13:42"
+        )),
+        "<id1> <id2> <id1> at <time> or <time>"
     );
     assert_eq!(
         indent_json(r#"{"z":1,"a":{"k":"x,y:{}"},"e":[]}"#).unwrap(),

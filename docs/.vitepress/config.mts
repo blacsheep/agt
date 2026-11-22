@@ -201,6 +201,7 @@ const zhArchitecture = [
       { text: '调度器', link: '/zh/architecture/scheduler' },
       { text: 'Native 执行循环', link: '/zh/architecture/native-loop' },
       { text: '上下文管理', link: '/zh/architecture/context' },
+      { text: '模型输入格式', link: '/zh/architecture/model-input' },
       { text: 'Harness：外部执行引擎', link: '/zh/architecture/harness' },
       { text: '权限审批', link: '/zh/architecture/permissions' },
       { text: '共享资源管理', link: '/zh/architecture/resources' },
