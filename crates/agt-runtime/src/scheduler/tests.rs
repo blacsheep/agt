@@ -2127,6 +2127,8 @@ mod timer_tests;
 
 mod goal_tests;
 
+mod model_input_tests;
+
 #[test]
 fn scheduled_native_uses_mounted_mcp_without_an_opt_in() {
     let (home, user, _) = fixture();
