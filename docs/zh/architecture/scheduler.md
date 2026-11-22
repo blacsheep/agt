@@ -13,12 +13,15 @@
 | `scheduler/lease.rs` | 协调者归属、独立心跳与释放 |
 | `scheduler/controls.rs` | 人工授权、删除/解散、上下文重置 |
 | `scheduler/ingress.rs` | 把 IM 投递转换为持久化调度任务 |
+| `routing.rs` | 谁可以回复一条消息、是否先经参与判断的确定性规则；响应策略本身的资格规则在 agt-service 的 `ResponsePolicy::admits` / `effective` |
 | `scheduler/admission.rs` | 复查绑定、响应策略、讨论状态、快照与等待条件 |
 | `scheduler/guard.rs` | 事务围栏与每次尝试的模型调用计数 |
 | `scheduler/execution.rs` | 共用的输入封装、Run 请求与执行编排 |
-| `scheduler/backend.rs` | Native/Harness 的策略、上下文、参与判断及引擎相关检查 |
+| `scheduler/backend.rs` | Native/Harness 的上下文、参与判断及引擎相关检查 |
 | `scheduler/decision.rs` | 参与判断，产出 silent / wait / ready |
 | `scheduler/completion.rs` | Run 结算、带围栏的发布与汇报义务 |
+
+一条普通消息的去向由三条规则决定：入队时记录是否需要参与判断（显式任务及其通知、人类消息和提及都不需要，只有未被提及的 Agent 消息需要）；准入时按生效的响应策略判断能否回复（Harness 的 `all` 按 `mentioned` 处理）；只有 Native Agent 会调用参与判断模型，Harness 直接执行。`routing.rs` 中的真值表测试固定了三者组合后的结果。
 
 已领取任务的路径是 `admission → context → 参与判断或 Run → completion`。参与判断在进入回复准入前释放执行槽，不会直接落入执行。模型与外部调用都在短事务围栏之外；发布前仍复查领取状态。`ScheduleStore` 负责持久化、原子领取和计数状态转换。
 
