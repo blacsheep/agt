@@ -177,3 +177,93 @@ fn summary_rejection_shrinks_chunks_without_losing_source_or_replaying_tools() {
         1
     );
 }
+
+#[test]
+fn budget_compaction_keeps_the_latest_turn_and_summarizes_once() {
+    #[derive(Default)]
+    struct TwoTurns {
+        main_calls: usize,
+        summaries: Vec<String>,
+        after: Vec<Value>,
+    }
+    impl ModelClient for TwoTurns {
+        fn complete(
+            &mut self,
+            agent: &ResolvedAgent,
+            messages: &[Value],
+            _: &[Value],
+        ) -> Result<Value> {
+            if messages[0]["content"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("You summarize")
+            {
+                let data: Value =
+                    serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+                self.summaries
+                    .push(data["next_data_chunk"].as_str().unwrap().to_owned());
+                return Ok(text("First review done."));
+            }
+            if agent.name == "default/b" {
+                return Ok(text("review complete"));
+            }
+            self.main_calls += 1;
+            Ok(match self.main_calls {
+                1 => calls(vec![call(
+                    "first",
+                    "delegate",
+                    json!({"agent":"default/b","input":"FIRST review"}),
+                )]),
+                2 => {
+                    // The reported total crosses the 90% threshold after this turn.
+                    let mut message = calls(vec![call(
+                        "second",
+                        "delegate",
+                        json!({"agent":"default/b","input":"SECOND review"}),
+                    )]);
+                    message["_agt_total_tokens"] = json!(245_000);
+                    message
+                }
+                _ => {
+                    self.after = messages.to_vec();
+                    text("done")
+                }
+            })
+        }
+    }
+    let home = home();
+    let mut model = TwoTurns::default();
+    let mut request = RunRequest::new("a", "task");
+    request.delegates = vec!["b".into()];
+    let record = Runtime::open(home.path(), &mut model, &DefaultMcpClientFactory)
+        .unwrap()
+        .run(request, &CancellationToken::new())
+        .unwrap();
+    assert_eq!(record.state, RunState::Completed);
+    assert_eq!(record.context.compactions, 1);
+    // One summary request covers all older execution.
+    assert_eq!(model.summaries.len(), 1);
+    assert!(model.summaries[0].contains("FIRST review"));
+    assert!(!model.summaries[0].contains("SECOND review"));
+    // The request after compaction: instructions, task, summary, then the latest turn
+    // as it was, its tool call still followed by its result.
+    let after = &model.after;
+    assert_eq!(after[1]["content"], "task");
+    assert!(
+        after[2]["content"]
+            .as_str()
+            .unwrap()
+            .contains("First review done.")
+    );
+    assert_eq!(after[3]["tool_calls"][0]["id"], "second");
+    assert_eq!(after[4]["role"], "tool");
+    assert_eq!(after[4]["tool_call_id"], "second");
+    assert!(!after.iter().any(|m| m.to_string().contains("FIRST review")));
+    let calls = RunStore::open(home.path())
+        .unwrap()
+        .calls(&record.id, 0, 100)
+        .unwrap();
+    let compaction = calls.iter().find(|c| c.kind == "compaction").unwrap();
+    assert_eq!(compaction.argument_summary["trigger"], "token_budget");
+    assert_eq!(compaction.argument_summary["recent_messages_kept"], 2);
+}
