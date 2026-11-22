@@ -154,6 +154,8 @@ fn failures_empty_and_approvals_are_not_replayed() {
 #[test]
 fn cancellation_during_silent_execution_reaps_process() {
     let (dir, config) = fixture();
+    // Time the turn, not process startup: a slow interpreter must not cancel connect.
+    let mut client = Codex::connect(&config, &mut |_| Ok(())).unwrap();
     let start = std::time::Instant::now();
     let mut event = |_: Event<'_>| {
         if start.elapsed().as_millis() > 250 {
@@ -161,7 +163,6 @@ fn cancellation_during_silent_execution_reaps_process() {
         }
         Ok(())
     };
-    let mut client = Codex::connect(&config, &mut event).unwrap();
     assert!(
         client
             .execute(
