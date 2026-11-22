@@ -73,7 +73,8 @@ The same ACP support works for any agent that speaks the Agent Client Protocol a
 ```
 
 - If the agent requires sign-in, `agt harness resource test` lists its ACP auth methods; set one in `auth_method` (for example `"api-key"` for codex-acp, which then reads `OPENAI_API_KEY`). Agents already signed in through their own tool need none.
-- `model` and `reasoning_effort` are matched against the options the agent offers for the session.
+- `model` and `reasoning_effort` are matched against the options the agent offers for the session. If the agent offers no such option, the turn fails and names the setting instead of ignoring it; remove the setting.
+- Later turns continue the session as the agent says it can: with `session/resume` when offered, otherwise with `session/load` (the history the agent replays is not posted to the chat again). An agent that offers neither cannot continue its session; later turns fail and ask you to reset the conversation's context to start over.
 - `args` and `auth_method` are accepted only for `acp`. A `codex` harness always runs `codex app-server` directly; use [Codex agents](./codex.md) for the full Codex feature set, and `codex-acp` only if you want Codex behind the same protocol as your other agents.
 
 ## Things to know
