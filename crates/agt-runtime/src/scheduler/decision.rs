@@ -11,10 +11,10 @@ pub(super) fn evaluate(
     task: &mut ScheduledTask,
     model: &mut dyn ModelClient,
     agent: &ResolvedAgent,
-    input: &str,
+    view: &crate::ModelView,
     active: &[String],
 ) -> Result<()> {
-    let result = decide(model, agent, input, !active.is_empty());
+    let result = decide(model, agent, view, !active.is_empty());
     let decision = match result {
         Ok(value) => value,
         Err(error) => {

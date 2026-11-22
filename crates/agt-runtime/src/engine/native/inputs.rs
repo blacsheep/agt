@@ -21,10 +21,9 @@ impl NativeRun<'_, '_> {
                 return Ok(None);
             };
             if input.task.decision_required {
-                // This private execution context stays inside this principal/conversation.
-                let decision_input =
-                    json!({"event":input.content,"execution_context":self.transcript.messages})
-                        .to_string();
+                // The Run's transcript stays private to the Run; the decision sees only
+                // the request it is working on and its latest reply.
+                let decision_input = self.decision_view(&task, &input)?;
                 let mut audit =
                     crate::CallRecord::new(self.record, None, json!({"input_task":input.task.id}));
                 audit.kind = "participation".into();
@@ -68,6 +67,39 @@ impl NativeRun<'_, '_> {
             }
             return Ok(Some(input));
         }
+    }
+
+    fn decision_view(
+        &self,
+        task: &crate::ScheduledTask,
+        input: &crate::run_inputs::RunInput,
+    ) -> Result<crate::ModelView> {
+        let home = &self.runtime.home;
+        let im = agt_im::ImStore::open(crate::store::database_path(home, "im", "im.db")?).map_err(
+            |e| RuntimeError::Im(crate::Reason::because("cannot open message store", e)),
+        )?;
+        let config = agt_config::RuntimeConfig::load(home)
+            .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+        let zone = crate::clock::zone(&config);
+        let messages = &self.transcript.messages;
+        let request = messages
+            .get(1)
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or("");
+        let latest_reply = messages
+            .iter()
+            .rev()
+            .filter(|m| m["role"] == "assistant")
+            .find_map(|m| m["content"].as_str().filter(|c| !c.trim().is_empty()));
+        Ok(crate::ModelView {
+            instructions: crate::model_input::identity(&im, task, crate::clock::zone_name(&zone))?,
+            input: crate::model_input::in_run_decision(
+                request,
+                latest_reply,
+                &input.content,
+                &crate::clock::local(crate::schedule_store::now_ms(), &zone),
+            ),
+        })
     }
 
     pub(super) fn accept_input(&mut self, input: crate::run_inputs::RunInput) {

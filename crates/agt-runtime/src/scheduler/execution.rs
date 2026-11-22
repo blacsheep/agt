@@ -57,7 +57,8 @@ pub(crate) fn execute(
         ..
     } = admitted;
     if task.state == TaskState::Evaluating {
-        return engine.evaluate(&mut store, &mut task, &mut scheduled_model, &input, &active);
+        let view = view.expect("a Native task decides");
+        return engine.evaluate(&mut store, &mut task, &mut scheduled_model, &view, &active);
     }
     let depth = trigger.metadata["automated_depth"]
         .as_u64()
@@ -160,30 +161,36 @@ fn prepare_input(
         // Different on every call.
         ("report_obligation", json!(report_obligation)),
         ("last_decision", json!(task.reason)),
-        ("presence", json!(presence)),
+        ("presence", json!(&presence)),
         ("trigger", json!({"id": admitted.trigger.id})),
         ("messages", json!(admitted.batch)),
         ("now", json!(now)),
     ]);
     // Native models see sectioned text; the envelope above stays the Run's record.
-    // Harness engines render their own turn input from the envelope.
+    // Harness engines render their own turn input from the envelope. A decision gets
+    // only the identity as instructions, and sees who is working when it may wait.
     let view = match engine {
-        ScheduledEngine::Native(_) => Some(crate::ModelView {
-            instructions: crate::model_input::instructions(
-                &admitted.messaging.im,
-                task,
-                &instruction,
-                crate::clock::zone_name(&zone),
-            )?,
-            input: crate::model_input::input(&crate::model_input::Turn {
-                summary: context["summary"].as_str().unwrap_or(""),
-                history: history.as_array().map(Vec::as_slice).unwrap_or(&[]),
-                report_obligation: report_obligation.as_ref(),
-                last_decision: crate::model_input::last_decision(task),
-                messages: &admitted.batch,
-                now: &now,
-            }),
-        }),
+        ScheduledEngine::Native(_) => {
+            let deciding = task.state == TaskState::Evaluating;
+            let zone_name = crate::clock::zone_name(&zone);
+            let im = &admitted.messaging.im;
+            Some(crate::ModelView {
+                instructions: if deciding {
+                    crate::model_input::identity(im, task, zone_name)?
+                } else {
+                    crate::model_input::instructions(im, task, &instruction, zone_name)?
+                },
+                input: crate::model_input::input(&crate::model_input::Turn {
+                    summary: context["summary"].as_str().unwrap_or(""),
+                    history: history.as_array().map(Vec::as_slice).unwrap_or(&[]),
+                    report_obligation: report_obligation.as_ref(),
+                    last_decision: crate::model_input::last_decision(task),
+                    working: (deciding && !active.is_empty()).then_some(presence.as_slice()),
+                    messages: &admitted.batch,
+                    now: &now,
+                }),
+            })
+        }
         ScheduledEngine::Harness => None,
     };
     engine.validate_input(&input, view.as_ref())?;
