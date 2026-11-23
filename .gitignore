@@ -9,3 +9,8 @@
 /docs/node_modules/
 /docs/.vitepress/cache/
 /docs/.vitepress/dist/
+
+# Local planning notes and tool state, kept out of commits
+/agt-*.md
+/notes/
+/.spec-workflow/
