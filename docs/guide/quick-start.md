@@ -8,6 +8,8 @@ The console is in English and Chinese and follows your browser's language; switc
 
 Before you start, [install agt](./installation.md) and start the console with `agt web`. Open the full link it prints.
 
+While the workspace is empty, the chat home shows a **Get started** (开始使用) guide that walks you through steps 1, 3 and 4 below in order: each step opens its form with recommended values filled in and is ticked off when done. You can skip it and reopen it later from **?** at the bottom left. The approval policy of step 2 is in **Settings** (运行设置).
+
 ## 1. Connect a model
 
 Open **Resources** (资源库) in the left sidebar and click **New resource** (新建资源).
