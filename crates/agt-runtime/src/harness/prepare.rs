@@ -263,7 +263,7 @@ impl PreparedHarness {
             .map_err(error)?
             .and_then(|i| i.resume_from);
         if let Some(previous) = &previous {
-            let crate::work::wait::Checkpoint::Codex {
+            let crate::work::wait::Checkpoint::External {
                 session_record,
                 thread_id,
                 config_fingerprint,

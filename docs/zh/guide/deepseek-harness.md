@@ -73,7 +73,8 @@ agt harness resource test builder      # 启动 dsh 并检查 ACP 握手，不�
 ```
 
 - Agent 需要登录时，`agt harness resource test` 会列出它的 ACP 认证方式，把其中一个填进 `auth_method`（例如 codex-acp 填 `"api-key"`，它会读取 `OPENAI_API_KEY`）。已经用 Agent 自己的工具登录过的不需要填。
-- `model` 和 `reasoning_effort` 会和 Agent 在这个会话里提供的选项做匹配。
+- `model` 和 `reasoning_effort` 会和 Agent 在这个会话里提供的选项做匹配。Agent 不提供对应选项时，这一轮会报错并指出是哪个设置，不会悄悄忽略；去掉该设置即可。
+- 后续轮次按 Agent 声明的能力继续原会话：支持 `session/resume` 时用它，否则支持 `session/load` 时用它（Agent 重放的历史不会再次发到聊天里）。两者都不支持的 Agent 无法继续原会话，后续轮次会报错，提示重置该会话的上下文后重新开始。
 - `args` 和 `auth_method` 只对 `acp` 有效。`codex` 类型的 Harness 始终直接运行 `codex app-server`；要用 Codex 的全部功能请看 [Codex Agent](./codex.md)，只有想让 Codex 和其他 Agent 走同一套协议时才用 `codex-acp`。
 
 ## 注意事项

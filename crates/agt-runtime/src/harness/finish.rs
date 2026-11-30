@@ -96,7 +96,7 @@ impl HarnessRun<'_> {
             record.progress = None;
             store.save_checkpoint(
                 record,
-                &crate::work::wait::Checkpoint::Codex {
+                &crate::work::wait::Checkpoint::External {
                     session_record: scope.clone(),
                     thread_id: session
                         .session_id

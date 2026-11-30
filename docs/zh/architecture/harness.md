@@ -107,7 +107,10 @@ Runtime: claim → execute_claimed → finish
 | `harness/finish.rs` | 完成与取消竞态、调用审计结算、会话进度推进和等待 checkpoint |
 | `harness_input.rs` | IM 历史到外部输入的转换与去重 |
 | `harness_sessions.rs` / `harness_sessions/lifecycle.rs` | 会话配置与所有权租约、执行状态、恢复责任 |
-| `agt-harness/src/codex.rs` | 稳定的 `Codex` 接口和事件类型 |
+| `agt-harness/src/execution.rs` | 各引擎共用的回合请求、工具与事件类型；会话 ID 对 AGT 是不透明标识 |
+| `agt-harness/src/engine.rs` | 引擎静态注册与统一入口；不支持的可选操作明确报错 |
+| `agt-harness/src/acp.rs` | ACP v1：按 `initialize` 声明的能力选择 resume / load，拒绝无法应用的模型设置和其他协议版本 |
+| `agt-harness/src/codex.rs` | 稳定的 `Codex` 接口 |
 | `codex/transport.rs` | 子进程、限长协议帧、RPC、超时、stderr 诊断和进程组回收 |
 | `codex/turn.rs` | 线程准备、正常回合事件循环和动态工具 RPC 响应 |
 | `codex/approval.rs` | 原生审批选项、请求关联及响应编码 |
