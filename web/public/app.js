@@ -136,6 +136,7 @@ async function bootstrap() {
   $('#operator-name').textContent = nameOf(boot.principal);
   $('#agent-count').textContent = items('agent').length;
   renderAgents(); renderResources(); setupReadOnly();
+  if (!state.conversation && state.page === 'chat') renderMessages();
 }
 function renderIdentities() {
   if (!state.boot) return;
@@ -700,17 +701,21 @@ function renderWelcome(first) {
   const description = id => { const binding = state.boot.bindings.find(b => b.principal === id); return items('agent').find(a => ref(a) === binding?.agent)?.description || 'Agent'; };
   const unread = state.conversations.filter(e => e.unread_count > 0 && !e.hidden);
   const recent = (unread.length ? unread : state.conversations.filter(e => !e.hidden)).slice(0, 3);
+  // While the first-run guide is open it is the way forward; the older hints would repeat it.
+  const guide = AgtOnboarding.markup();
   $('#messages').innerHTML = `<section class="welcome">
-    <div class="welcome-hero"><span class="welcome-mark" aria-hidden="true"></span><h2>${$t('{0}，{1}', [hello, esc(nameOf(state.boot.principal))])}</h2><p>${first ? $t('从和一位 Agent 私聊开始，或者拉一个群让它们一起讨论。') : unread.length ? $t('有 {0} 条新消息等你查看。', [unread.reduce((n, e) => n + e.unread_count, 0)]) : $t('今天想和谁一起推进工作？')}</p></div>
-    ${agents.length ? `<div class="welcome-block"><h3>${$t('你的 Agent')}</h3><div class="welcome-agents">${agents.map(p => { const work = workingState(p.id); return `<button type="button" class="welcome-agent${work ? ' working' : ''}" data-welcome-direct="${esc(p.id)}" data-tone="${toneOf(p.id)}"><span class="avatar" data-tone="${toneOf(p.id)}" aria-hidden="true">${esc(initialOf(p.name || p.id))}</span><strong>${esc(p.name || p.id)}</strong><small>${esc(work ? `${work.label}${work.conversation ? ' · ' + work.conversation : ''}` : description(p.id))}</small><span class="welcome-go">${$t('私聊 →')}</span></button>`; }).join('')}</div></div>` : `<div class="welcome-block"><h3>${$t('还没有可聊天的 Agent')}</h3><p class="welcome-note">${$t('先到 Agent 团队创建一位，再回来和它对话。')}</p></div>`}
+    <div class="welcome-hero"><span class="welcome-mark" aria-hidden="true"></span><h2>${$t('{0}，{1}', [hello, esc(nameOf(state.boot.principal))])}</h2><p>${guide && first ? $t('完成下面几步，就可以和你的 Agent 团队一起工作了。') : first ? $t('从和一位 Agent 私聊开始，或者拉一个群让它们一起讨论。') : unread.length ? $t('有 {0} 条新消息等你查看。', [unread.reduce((n, e) => n + e.unread_count, 0)]) : $t('今天想和谁一起推进工作？')}</p></div>
+    ${guide}
+    ${agents.length ? `<div class="welcome-block"><h3>${$t('你的 Agent')}</h3><div class="welcome-agents">${agents.map(p => { const work = workingState(p.id); return `<button type="button" class="welcome-agent${work ? ' working' : ''}" data-welcome-direct="${esc(p.id)}" data-tone="${toneOf(p.id)}"><span class="avatar" data-tone="${toneOf(p.id)}" aria-hidden="true">${esc(initialOf(p.name || p.id))}</span><strong>${esc(p.name || p.id)}</strong><small>${esc(work ? `${work.label}${work.conversation ? ' · ' + work.conversation : ''}` : description(p.id))}</small><span class="welcome-go">${$t('私聊 →')}</span></button>`; }).join('')}</div></div>` : guide ? '' : `<div class="welcome-block"><h3>${$t('还没有可聊天的 Agent')}</h3><p class="welcome-note">${$t('先到 Agent 团队创建一位，再回来和它对话。')}</p></div>`}
     ${recent.length ? `<div class="welcome-block"><h3>${unread.length ? $t('未读') : $t('最近')}</h3><div class="welcome-recent">${recent.map(({ conversation: c, last_message, member_count, unread_count }) => `<button type="button" data-welcome-open="${esc(c.id)}"><span class="avatar${c.kind === 'group' ? ' group' : ''}" data-tone="${toneOf(c.id)}" aria-hidden="true">${esc(initialOf(conversationName(c)))}</span><span><strong>${esc(conversationName(c))}</strong><small>${esc(previewText(last_message, c, member_count))}</small></span>${unread_count ? `<span class="unread-badge">${unread_count > 99 ? '99+' : unread_count}</span>` : ''}</button>`).join('')}</div></div>` : ''}
-    <div class="welcome-actions"><button type="button" class="primary" data-empty-new-chat>${first ? $t('创建第一个会话') : $t('＋ 新建群聊')}</button><button type="button" class="secondary" data-welcome-palette>${$t('搜索或跳转')} <kbd>⌘K</kbd></button>${agents.length ? '' : `<button type="button" class="secondary" data-welcome-agents>${$t('前往 Agent 团队')}</button>`}</div>
+    <div class="welcome-actions${guide && !agents.length ? ' hidden' : ''}"><button type="button" class="primary" data-empty-new-chat>${first ? $t('创建第一个会话') : $t('＋ 新建群聊')}</button><button type="button" class="secondary" data-welcome-palette>${$t('搜索或跳转')} <kbd>⌘K</kbd></button>${agents.length ? '' : `<button type="button" class="secondary" data-welcome-agents>${$t('前往 Agent 团队')}</button>`}</div>
   </section>`;
   $('[data-empty-new-chat]').addEventListener('click', showNewChat);
   $('[data-welcome-palette]').addEventListener('click', () => AgtPalette.open());
   $('[data-welcome-agents]')?.addEventListener('click', () => switchPage('agents'));
   $$('[data-welcome-direct]').forEach(b => b.onclick = () => startDirect(b.dataset.welcomeDirect));
   $$('[data-welcome-open]').forEach(b => b.onclick = () => selectConversation(b.dataset.welcomeOpen));
+  AgtOnboarding.bind(() => renderWelcome(first));
 }
 function renderMessages() {
   if (!state.conversation) {
@@ -1217,7 +1222,12 @@ function switchPage(page) {
     if (!choosingIdentity) conversations().then(activity).catch(e => notify(errorText(e),true));
   }
 }
-function help() { dialog($t('从这里开始你的实验'), `<div class="guide"><p>${$t('这是通用的多 Agent 工作台。讨论、审查、博弈，都是同一套会话能力的用法。')}</p><ol><li><strong>${$t('准备模型。')}</strong>${$t('资源库会读取启动时的 home。支持已有的 Chat Completions / Responses 模型，请确认配置与 Provider 接口一致。')}</li><li><strong>${$t('创建角色。')}</strong>${$t('在 Agent 团队中设置角色 Prompt、模型、挂载资源和响应策略。')}</li><li><strong>${$t('建立会话。')}</strong>${$t('私聊选一人，群聊选多人。输入 @ 选择需要回应的成员，@all 提及所有人。')}</li><li><strong>${$t('发送与回复。')}</strong>${$t('默认发送后自动回复，会调用模型。可暂停后续回复，或关闭自动回复只保存消息；需要时点击「继续回复」。')}</li><li><strong>${$t('观察与推进。')}</strong>${$t('进入“Agent 会话”选择 Agent，只读查看其对话；“会话空间”始终使用你自己的身份。点击消息投递或运行条目检查错误。')}</li></ol><h3>${$t('几个重要边界')}</h3><p>${$t('界面是可信主机管理工具。观察身份不是多用户登录。阶段仍由你组织，没有游戏专属逻辑。自动消息不限制深度；每位 Agent 的回复额度由全局运行设置决定，新用户输入可重置。关闭服务可能中断调用；不要盲目重放结果不确定的操作。')}</p><h3>${$t('资源目录')}</h3><p>${esc(state.boot.home)}</p></div>`); }
+function help() { dialog($t('从这里开始你的实验'), `<div class="guide"><button type="button" class="secondary guide-onboarding" id="reopen-onboarding">${$t('打开「开始使用」指引')}</button><p>${$t('这是通用的多 Agent 工作台。讨论、审查、博弈，都是同一套会话能力的用法。')}</p><ol><li><strong>${$t('准备模型。')}</strong>${$t('资源库会读取启动时的 home。支持已有的 Chat Completions / Responses 模型，请确认配置与 Provider 接口一致。')}</li><li><strong>${$t('创建角色。')}</strong>${$t('在 Agent 团队中设置角色 Prompt、模型、挂载资源和响应策略。')}</li><li><strong>${$t('建立会话。')}</strong>${$t('私聊选一人，群聊选多人。输入 @ 选择需要回应的成员，@all 提及所有人。')}</li><li><strong>${$t('发送与回复。')}</strong>${$t('默认发送后自动回复，会调用模型。可暂停后续回复，或关闭自动回复只保存消息；需要时点击「继续回复」。')}</li><li><strong>${$t('观察与推进。')}</strong>${$t('进入“Agent 会话”选择 Agent，只读查看其对话；“会话空间”始终使用你自己的身份。点击消息投递或运行条目检查错误。')}</li></ol><h3>${$t('几个重要边界')}</h3><p>${$t('界面是可信主机管理工具。观察身份不是多用户登录。阶段仍由你组织，没有游戏专属逻辑。自动消息不限制深度；每位 Agent 的回复额度由全局运行设置决定，新用户输入可重置。关闭服务可能中断调用；不要盲目重放结果不确定的操作。')}</p><h3>${$t('资源目录')}</h3><p>${esc(state.boot.home)}</p></div>`);
+  $('#reopen-onboarding').onclick = () => {
+    AgtOnboarding.reopen(); closeModal(); switchPage('chat');
+    if (state.conversation) clearConversation(); else renderMessages();
+  };
+}
 
 $('#close-modal').onclick = closeModal;
 $('#modal').addEventListener('cancel', e => { if (state.modalBusy) e.preventDefault(); });
