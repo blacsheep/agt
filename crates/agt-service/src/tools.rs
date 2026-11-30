@@ -145,7 +145,47 @@ impl ToolService {
                 )
             })?;
         validate_arguments(&schema["inputSchema"], &args)?;
-        self.call_inner(name, args).map_err(ToolError::classify)
+        let conversation = args["conversation"].as_str().map(str::to_owned);
+        self.call_inner(name, args).map_err(|error| {
+            let error = ToolError::classify(error);
+            match conversation {
+                Some(given) => self.hint_conversation(error, &given),
+                None => error,
+            }
+        })
+    }
+
+    /// A conversation id the caller is not in is refused like any other one, so as not
+    /// to reveal which ids exist. When it is a near miss of one the caller is in, a
+    /// model has most likely mistyped a long id: name the one it can use.
+    fn hint_conversation(&self, error: ToolError, given: &str) -> ToolError {
+        if !matches!(error.code, "permission_denied" | "not_found") {
+            return error;
+        }
+        let Ok(entries) = self
+            .messaging
+            .im
+            .list_conversations(&self.messaging.actor.principal)
+        else {
+            return error;
+        };
+        let ids: Vec<String> = entries
+            .into_iter()
+            .filter(|e| e.left_message_seq.is_none() && !e.dissolved)
+            .map(|e| e.conversation.id.to_string())
+            .collect();
+        match closest_id(given, &ids) {
+            Some(id) => {
+                let mut hint = ToolError::new(
+                    error.code,
+                    "You are in no conversation with this id. It is close to one you are in, shown in details; copy ids exactly instead of retyping them.",
+                );
+                hint.field = Some("conversation".into());
+                hint.details = Some(Box::new(json!({"conversation": given, "did_you_mean": id})));
+                hint
+            }
+            None => error,
+        }
     }
 
     fn call_inner(&self, name: &str, args: Value) -> Result<Value> {
@@ -461,6 +501,47 @@ impl ToolService {
             _ => bail!("unknown tool"),
         })
     }
+}
+
+/// The one id within a few edits of `given`, if exactly one is that close. Ids are
+/// long and random, so a near miss is a typo, not a different conversation.
+fn closest_id<'a>(given: &str, ids: &'a [String]) -> Option<&'a str> {
+    if ids.iter().any(|id| id == given) {
+        return None;
+    }
+    let limit = given.len().max(8) / 3;
+    let mut best: Option<(usize, &str)> = None;
+    let mut tied = false;
+    for id in ids {
+        let distance = edit_distance(given, id);
+        match best {
+            _ if distance > limit => {}
+            Some((closest, _)) if distance > closest => {}
+            Some((closest, _)) if distance == closest => tied = true,
+            _ => {
+                best = Some((distance, id));
+                tied = false;
+            }
+        }
+    }
+    best.filter(|_| !tied).map(|(_, id)| id)
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (diagonal + usize::from(x != y))
+                .min(row[j] + 1)
+                .min(above + 1);
+            diagonal = above;
+        }
+    }
+    row[b.len()]
 }
 
 fn schema(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
@@ -785,6 +866,108 @@ mod tests {
         fn call(&self, _: Value) -> Result<Value> {
             unreachable!()
         }
+    }
+
+    #[test]
+    fn a_mistyped_conversation_id_points_to_the_one_meant() {
+        let ids = vec![
+            "9316daeb-4ac7-4e3b-984a-fe8b17f2f224".to_owned(),
+            "371aa175-ce62-4435-a5ee-accdb16aebc2".to_owned(),
+        ];
+        // The typos a model made in a real game.
+        for typo in [
+            "9316daeb-4ac7-3e3b-984a-fe8b17f2f224",
+            "9316daeb-4ac3-4e7b-984a-fe8b17f2f224",
+            "9316daeb-4ac3-9e84-fe8b17f2f224",
+        ] {
+            assert_eq!(
+                super::closest_id(typo, &ids),
+                Some(ids[0].as_str()),
+                "{typo}"
+            );
+        }
+        // An exact id, or one far from every id the caller has, gets no hint.
+        assert_eq!(super::closest_id(&ids[1], &ids), None);
+        assert_eq!(
+            super::closest_id("0f8fad5b-d9cb-469f-a165-70867728950e", &ids),
+            None
+        );
+        // Two equally close ids are ambiguous.
+        let twins = vec![
+            "9316daeb-4ac7-4e3b-984a-fe8b17f2f225".to_owned(),
+            "9316daeb-4ac7-4e3b-984a-fe8b17f2f226".to_owned(),
+        ];
+        assert_eq!(
+            super::closest_id("9316daeb-4ac7-4e3b-984a-fe8b17f2f227", &twins),
+            None
+        );
+    }
+
+    #[test]
+    fn a_refused_call_names_the_conversation_the_caller_is_in() {
+        let home = tempfile::tempdir().unwrap();
+        let im = agt_im::ImStore::open(home.path().join("im/im.db")).unwrap();
+        for id in ["owner", "a"] {
+            im.create_principal(PrincipalInput {
+                id: PrincipalId::new(id),
+                kind: if id == "owner" {
+                    PrincipalKind::User
+                } else {
+                    PrincipalKind::Agent
+                },
+                display_name: id.into(),
+                metadata: json!({}),
+            })
+            .unwrap();
+        }
+        let owner = ToolService::open(
+            home.path(),
+            Actor {
+                principal: PrincipalId::new("owner"),
+                role: Role::Manager,
+                automated_depth: None,
+            },
+        )
+        .unwrap();
+        let chat = owner
+            .call("direct_create", json!({"principal":"a"}))
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let agent = ToolService::open(
+            home.path(),
+            Actor {
+                principal: PrincipalId::new("a"),
+                role: Role::Participant,
+                automated_depth: Some(1),
+            },
+        )
+        .unwrap();
+        // Change one character in the middle, as a model retyping the id might.
+        let mut typo: Vec<char> = chat.chars().collect();
+        typo[15] = if typo[15] == '0' { '1' } else { '0' };
+        let typo: String = typo.into_iter().collect();
+        assert_ne!(typo, chat);
+        let error = agent
+            .call("message_history", json!({"conversation":typo}))
+            .unwrap_err();
+        let error = serde_json::to_value(&error).unwrap();
+        assert_eq!(error["details"]["did_you_mean"], chat.as_str(), "{error}");
+        assert_eq!(error["field"], "conversation");
+        // A random id, close to nothing the caller is in, says nothing more.
+        let error = agent
+            .call(
+                "message_history",
+                json!({"conversation":"0f8fad5b-d9cb-469f-a165-70867728950e"}),
+            )
+            .unwrap_err();
+        assert!(
+            serde_json::to_value(&error)
+                .unwrap()
+                .get("details")
+                .is_none()
+        );
     }
 
     #[test]
