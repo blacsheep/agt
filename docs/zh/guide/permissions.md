@@ -62,7 +62,7 @@ agt permission decide <id> --expected-revision <rev> --decision '"allow"' --reas
 
 ## 修改策略
 
-在 Web 控制台中，于**运行设置** → **工具权限审批**或审批面板中设置模式和审核模型。也可以写在文件里：
+在 Web 控制台中，于**运行设置** → **常用设置**或审批面板中设置模式和审核模型；审核时限等细项在**高级设置** → **工具权限审批**中。也可以写在文件里：
 
 ```yaml
 permissions:
