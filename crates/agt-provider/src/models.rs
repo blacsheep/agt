@@ -114,22 +114,38 @@ fn build_http_client(url: &reqwest::Url) -> Result<reqwest::blocking::Client> {
 }
 
 /// Loopback providers (a local model server) are reached directly, never through a proxy.
+/// Match on the parsed host: `host_str()` keeps the brackets of an IPv6 address
+/// (`[::1]`), which would not parse as an address.
 pub fn should_bypass_proxy(url: &reqwest::Url) -> bool {
-    let Some(host) = url.host_str() else {
-        return false;
-    };
-
-    if host.eq_ignore_ascii_case("localhost") {
-        return true;
+    match url.host() {
+        Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => IpAddr::V4(ip).is_loopback(),
+        Some(url::Host::Ipv6(ip)) => IpAddr::V6(ip).is_loopback(),
+        None => false,
     }
-
-    host.parse::<IpAddr>()
-        .is_ok_and(|address| address.is_loopback())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_loopback_providers_skip_the_proxy() {
+        for (url, bypass) in [
+            ("http://127.0.0.1:11434/v1", true),
+            ("http://127.8.0.1/v1", true),
+            ("http://[::1]:11434/v1", true),
+            ("http://localhost:8080/v1", true),
+            ("http://LOCALHOST/v1", true),
+            ("https://api.openai.com/v1", false),
+            ("http://10.0.0.5:8000/v1", false),
+            ("http://[2001:db8::1]/v1", false),
+            ("http://localhost.example.com/v1", false),
+        ] {
+            let url = reqwest::Url::parse(url).unwrap();
+            assert_eq!(should_bypass_proxy(&url), bypass, "{url}");
+        }
+    }
 
     #[test]
     fn builds_models_url_from_versioned_base_url() {

@@ -12,6 +12,7 @@ agt-config.workspace = true
 agt-core.workspace = true
 agt-storage.workspace = true
 reqwest.workspace = true
+url.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
