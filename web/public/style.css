@@ -6020,3 +6020,44 @@ dialog.agent-sheet::backdrop {
   .onboarding-step { grid-template-columns: 28px 1fr; }
   .onboarding-action { grid-column: 2; justify-self: start; }
 }
+
+/* Settings: a short basic list, the rest under a collapsible Advanced block. */
+.settings-advanced {
+  margin-top: 8px;
+}
+.settings-advanced > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  cursor: pointer;
+  list-style: none;
+}
+.settings-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.settings-advanced > summary::before {
+  content: "▸";
+  color: var(--text-3);
+  transition: transform .15s;
+}
+.settings-advanced[open] > summary::before {
+  transform: rotate(90deg);
+}
+.settings-advanced > summary span {
+  font-weight: 700;
+}
+.settings-advanced > summary small {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.settings-advanced[open] > summary {
+  margin-bottom: 16px;
+}
+.settings-nav .settings-nav-sub {
+  padding-left: 28px;
+  font-size: 13px;
+}

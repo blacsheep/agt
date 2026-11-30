@@ -37,7 +37,19 @@ try {
   await wait('!!document.querySelector("#runtime-config-form")');
   assert.match(await evaluate('document.querySelector("#runtime-settings").textContent'), /工作目录不是沙箱/);
   assert.equal(await evaluate('document.querySelectorAll("[data-setting]").length'),18);
-  assert.match(await evaluate('document.querySelector("#permission-review-status").textContent'),/尚未选择审核模型/);
+  // Model review with no reviewer would send every call to a person: the only model is
+  // proposed as an unsaved change, and nothing is written until the person saves.
+  assert.match(await evaluate('document.querySelector("#permission-review-status").textContent'),/已自动选择 default\/reviewer/);
+  assert.equal(await evaluate(`document.querySelector('[data-setting="permissions.reviewer_model"]').value`),'default/reviewer');
+  assert.equal(await evaluate('document.querySelector("#settings-feedback").textContent'),'1 项未保存');
+  assert.equal((await run(['config','show'])).permissions.reviewer_model,null);
+  // A short basic list in plain words; everything else is under a collapsed Advanced block.
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#settings-basic [data-setting]"),i=>i.dataset.setting)'),
+    ['permissions.mode','permissions.reviewer_model','execution.enabled','scheduler.concurrency']);
+  assert.equal(await evaluate('document.querySelector("#settings-advanced").open'),false);
+  assert.match(await evaluate('document.querySelector("#settings-advanced summary").textContent'),/14 项/);
+  await click('[data-settings-jump="memory"]');
+  assert.equal(await evaluate('document.querySelector("#settings-advanced").open'),true);
   assert.equal(await evaluate(`document.querySelector('[data-setting="permissions.reviewer_model"]').tagName`),'SELECT');
   assert.deepEqual(await evaluate(`Array.from(document.querySelector('[data-setting="permissions.reviewer_model"]').options,o=>o.value)`),['','default/reviewer']);
   if(process.env.AGT_DESIGN_CAPTURE) {

@@ -21,11 +21,11 @@ See [Connect models](./models.md) for every option.
 
 ## 2. Choose how tool calls are approved
 
-By default, every tool call that changes something or reaches outside agt waits for approval; reading agt's own data, such as message history or tasks, does not. Open **Settings** (运行设置) → **Tool approvals** (工具权限审批), and set **Native approval policy** (Native 权限审核策略):
+By default, every tool call that changes something or reaches outside agt waits for approval; reading agt's own data, such as message history or tasks, does not. Open **Settings** (运行设置) and, under **Common settings** (常用设置), set **Approve tool calls before agents make them?** (Agent 调用工具前要不要审批):
 
 | Mode | When to use it |
 | --- | --- |
-| **Model review, doubtful calls to you** (模型审核，异常转人工) | A reviewer model approves routine calls and passes doubtful ones to you. Select the model from step 1 under **Reviewer model** (审核模型). |
+| **Model review, doubtful calls to you** (模型审核，异常转人工) | A reviewer model approves routine calls and passes doubtful ones to you. If no **Reviewer model** (审核模型) is chosen yet, the page proposes one (the lead's model if there is one); it takes effect when you save. |
 | **Manual** (人工审批) | You approve each call yourself. Safest, but the lead makes many calls. |
 | **Allow all** (自动放行) | No approvals. Only for experiments in a disposable home. |
 
