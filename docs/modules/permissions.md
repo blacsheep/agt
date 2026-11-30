@@ -4,7 +4,7 @@
 | --- | --- |
 | **What it is** | Approval of individual tool calls and of harness agents' requests |
 | **CLI** | `agt permission` |
-| **Web console** | Execution bar in conversations; **Interactions** → **Approvals**; **Settings** → **Tool approvals** |
+| **Web console** | Execution bar in conversations; **Interactions** → **Approvals**; **Settings** → **Common settings**; details under **Advanced settings** → **Tool approvals** |
 | **Settings** | `permissions.*` |
 | **Storage** | `runtime/runtime.db` |
 | **Crate** | `agt-runtime` |
@@ -23,7 +23,7 @@ With the default settings no reviewer model is configured, so **every reviewed c
 
 ## How to use it
 
-**Web console:** open **Settings** → **Tool approvals**, set **Native approval policy** (Native 权限审核策略), **Reviewer model** (审核模型) and **Harness approval mode** (Harness 权限处理模式). Approve or deny requests in the conversation's execution bar or under **Interactions** → **Approvals**.
+**Web console:** open **Settings** and, under **Common settings** (常用设置), set **Approve tool calls before agents make them?** (Agent 调用工具前要不要审批) and **Reviewer model** (审核模型). When the workspace has a harness, **Approval requests from external engines** (外部引擎的审批请求) is there too; otherwise it is under **Advanced settings** (高级设置) → **Tool approvals** (工具权限审批), shown as **Harness approval mode** (Harness 权限处理模式). Approve or deny requests in the conversation's execution bar or under **Interactions** → **Approvals**.
 
 **CLI:**
 

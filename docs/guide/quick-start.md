@@ -8,6 +8,8 @@ The console is in English and Chinese and follows your browser's language; switc
 
 Before you start, [install agt](./installation.md) and start the console with `agt web`. Open the full link it prints.
 
+While the workspace is empty, the chat home shows a **Get started** (开始使用) guide that walks you through steps 1, 3 and 4 below in order: each step opens its form with recommended values filled in and is ticked off when done. You can skip it and reopen it later from **?** at the bottom left. The approval policy of step 2 is in **Settings** (运行设置).
+
 ## 1. Connect a model
 
 Open **Resources** (资源库) in the left sidebar and click **New resource** (新建资源).
@@ -19,11 +21,11 @@ See [Connect models](./models.md) for every option.
 
 ## 2. Choose how tool calls are approved
 
-By default, every tool call that changes something or reaches outside agt waits for approval; reading agt's own data, such as message history or tasks, does not. Open **Settings** (运行设置) → **Tool approvals** (工具权限审批), and set **Native approval policy** (Native 权限审核策略):
+By default, every tool call that changes something or reaches outside agt waits for approval; reading agt's own data, such as message history or tasks, does not. Open **Settings** (运行设置) and, under **Common settings** (常用设置), set **Approve tool calls before agents make them?** (Agent 调用工具前要不要审批):
 
 | Mode | When to use it |
 | --- | --- |
-| **Model review, doubtful calls to you** (模型审核，异常转人工) | A reviewer model approves routine calls and passes doubtful ones to you. Select the model from step 1 under **Reviewer model** (审核模型). |
+| **Model review, doubtful calls to you** (模型审核，异常转人工) | A reviewer model approves routine calls and passes doubtful ones to you. If no **Reviewer model** (审核模型) is chosen yet, the page proposes one (the lead's model if there is one); it takes effect when you save. |
 | **Manual** (人工审批) | You approve each call yourself. Safest, but the lead makes many calls. |
 | **Allow all** (自动放行) | No approvals. Only for experiments in a disposable home. |
 

@@ -111,7 +111,7 @@ Deleting asks you to confirm and is refused while other resources or enabled age
 
 ### 运行设置 (Settings)
 
-Sections **Scheduling and capacity** (调度与容量), **Tool approvals** (工具权限审批), **Memory across conversations** (跨会话记忆) and **Local execution** (本机执行). Each setting shows its default and when a change takes effect. See [Configuration](./workspace.md#config-yaml).
+Only **Common settings** (常用设置) show at first: the approval policy, the reviewer model, whether agents may run local commands, how many tasks run at once, and (when the workspace has a harness) approval requests from external engines. The rest are under **Advanced settings** (高级设置), grouped as **Tool approvals** (工具权限审批), **Scheduling and capacity** (调度与容量), **Memory across conversations** (跨会话记忆) and **Local execution** (本机执行); its header says how many differ from their defaults. Each setting shows its default and when a change takes effect. See [Configuration](./workspace.md#config-yaml).
 
 ### Message box commands
 

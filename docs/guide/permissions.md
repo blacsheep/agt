@@ -62,7 +62,7 @@ A request that is not decided within `permissions.request_timeout_seconds` (600 
 
 ## Changing the policy
 
-In the Web console, set the modes and the reviewer model under **Settings** (运行设置) → **Tool approvals** (工具权限审批), or in the approvals panel. In a file:
+In the Web console, set the modes and the reviewer model under **Settings** (运行设置) → **Common settings** (常用设置), or in the approvals panel; review timeouts and other details are under **Advanced settings** (高级设置) → **Tool approvals** (工具权限审批). In a file:
 
 ```yaml
 permissions:
