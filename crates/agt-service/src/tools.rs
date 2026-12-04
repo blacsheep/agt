@@ -624,7 +624,7 @@ fn schemas(role: Role, resource_management: bool) -> Vec<Value> {
         ),
         schema(
             "message_send",
-            "Send ordinary conversation content as your fixed identity; use task_request for work whose result must be tracked, and task_report for a task report obligation. Reuse request_key only for identical content; never resend a successful message under a new key (identical sends in one Run reuse the first successful key). <native>In an ordinary Native chat run, a successful send to the triggering conversation suppresses automatic final publication; explicit task runs reject sends to the triggering conversation, so return the reply as your final answer there.</native> <harness>Harness runs reject sends to the triggering conversation; return the reply as your final answer there.</harness> mentions ask those members to respond: they are member ids (member_list shows ids and display names), not display names, and a wrong one is refused with the member list. Sending does not wait for agents. input_mode is steering (at the next safe tool boundary) or follow_up (after the current task); the default is steering for humans, follow_up for agents. It does not bypass response policy.",
+            "Send ordinary conversation content as your fixed identity; use task_request for work whose result must be tracked, and task_report for a task report obligation. Reuse request_key only for identical content; never resend a successful message under a new key. Sending the same message again under the same key, even from a later Run, returns the first one with duplicate: true; a conflict error shows the message the key already sent. <native>In an ordinary Native chat run, a successful send to the triggering conversation suppresses automatic final publication; explicit task runs reject sends to the triggering conversation, so return the reply as your final answer there.</native> <harness>Harness runs reject sends to the triggering conversation; return the reply as your final answer there.</harness> mentions ask those members to respond: they are member ids (member_list shows ids and display names), not display names, and a wrong one is refused with the member list. Sending does not wait for agents. input_mode is steering (at the next safe tool boundary) or follow_up (after the current task); the default is steering for humans, follow_up for agents. It does not bypass response policy.",
             json!({"conversation":string,"body":string,"request_key":string,"input_mode":{"type":["string","null"],"enum":["steering","follow_up",null]},"mentions":{"type":"array","items":string},"reply_to":{"type":["string","null"],"description":"Existing message ID in this conversation. Omit or null for a new message; blank strings are treated as absent."}}),
             &["conversation", "body", "request_key"],
         ),
@@ -900,6 +900,106 @@ mod tests {
         assert_eq!(
             super::closest_id("9316daeb-4ac7-4e3b-984a-fe8b17f2f227", &twins),
             None
+        );
+    }
+
+    #[test]
+    fn a_later_run_resending_the_same_message_is_a_duplicate_not_a_conflict() {
+        let home = tempfile::tempdir().unwrap();
+        let im = agt_im::ImStore::open(home.path().join("im/im.db")).unwrap();
+        for id in ["owner", "a", "b"] {
+            im.create_principal(PrincipalInput {
+                id: PrincipalId::new(id),
+                kind: if id == "owner" {
+                    PrincipalKind::User
+                } else {
+                    PrincipalKind::Agent
+                },
+                display_name: id.into(),
+                metadata: json!({}),
+            })
+            .unwrap();
+        }
+        let owner = ToolService::open(
+            home.path(),
+            Actor {
+                principal: PrincipalId::new("owner"),
+                role: Role::Manager,
+                automated_depth: None,
+            },
+        )
+        .unwrap();
+        let group = owner
+            .call("group_create", json!({"title":"g","members":["a","b"]}))
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // Each wake of an agent is a new Run with its own provenance.
+        let agent = |run: &str, depth: u32| {
+            ToolService::open(
+                home.path(),
+                Actor {
+                    principal: PrincipalId::new("a"),
+                    role: Role::Participant,
+                    automated_depth: Some(depth),
+                },
+            )
+            .unwrap()
+            .with_run(Some(run.into()))
+            .with_discussion(Some("d1".into()))
+        };
+        let send = json!({"conversation":group,"body":"请二号发言。","mentions":["b"],"request_key":"step-7"});
+        let first = agent("run-1", 3)
+            .call("message_send", send.clone())
+            .unwrap();
+        assert_eq!(first["duplicate"], false);
+        let again = agent("run-2", 5)
+            .call("message_send", send.clone())
+            .unwrap();
+        assert_eq!(again["duplicate"], true, "{again}");
+        assert_eq!(again["message"]["id"], first["message"]["id"]);
+
+        // Reusing the key for something else is refused, and the refusal names what was sent.
+        let mut changed = send.clone();
+        changed["mentions"] = json!([]);
+        let error =
+            serde_json::to_value(agent("run-3", 5).call("message_send", changed).unwrap_err())
+                .unwrap();
+        assert_eq!(error["code"], "conflict");
+        assert_eq!(
+            error["details"]["existing_message"]["id"],
+            first["message"]["id"]
+        );
+        assert_eq!(error["details"]["existing_message"]["body"], "请二号发言。");
+        assert_eq!(
+            owner
+                .call("message_history", json!({"conversation":group}))
+                .unwrap()["messages"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1,
+            "the message was sent exactly once"
+        );
+
+        // A mistyped or foreign id is described as such, not as a missing role.
+        let error = serde_json::to_value(
+            agent("run-4", 5)
+                .call(
+                    "message_history",
+                    json!({"conversation":"0f8fad5b-d9cb-469f-a165-70867728950e"}),
+                )
+                .unwrap_err(),
+        )
+        .unwrap();
+        assert_eq!(error["code"], "permission_denied");
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("not an active member of a conversation with this id"),
+            "{error}"
         );
     }
 

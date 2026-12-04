@@ -174,17 +174,43 @@ impl Messaging {
         if let Some(id) = &self.run {
             metadata["run_id"] = json!(id);
         }
+        // A request key names one message. Its run, discussion and automation depth are
+        // provenance that differs each time an agent is woken, so a later Run resending
+        // the same message is a duplicate, not a conflict. What the caller chose (text,
+        // reply target, mentions, input mode) must match.
+        let client_message_id = format!("tool:{}", input.request_key);
+        let sender = self.actor.principal.clone();
+        let existing = |im: &ImStore| {
+            im.message_by_client_id(&input.conversation, &sender, &client_message_id)
+        };
+        if let Some(message) = existing(&self.im)? {
+            if same_message(&message, &input.body, input.reply_to.as_ref(), &metadata) {
+                return Ok(SendMessageOutcome {
+                    message,
+                    duplicate: true,
+                });
+            }
+            return Err(key_conflict(&message).into());
+        }
+        let conversation = input.conversation.clone();
         self.im
             .send_message(SendMessageRequest {
-                conversation_id: input.conversation,
-                sender_id: self.actor.principal.clone(),
-                body: input.body,
-                client_message_id: Some(format!("tool:{}", input.request_key)),
-                reply_to_id: input.reply_to,
+                conversation_id: conversation,
+                sender_id: sender.clone(),
+                body: input.body.clone(),
+                client_message_id: Some(client_message_id.clone()),
+                reply_to_id: input.reply_to.clone(),
                 metadata,
                 idempotency_key: None,
             })
-            .map_err(Into::into)
+            .or_else(|error| match error {
+                // Another send with this key won the race; report what it sent.
+                agt_im::ImError::Conflict(_) => match existing(&self.im)? {
+                    Some(message) => Err(key_conflict(&message).into()),
+                    None => Err(error.into()),
+                },
+                other => Err(other.into()),
+            })
     }
     pub fn history(
         &self,
@@ -226,4 +252,35 @@ impl Messaging {
             });
         Ok(policy.admits(conversation.kind == ConversationKind::Direct, mentioned))
     }
+}
+
+/// Whether a stored message is the one a caller is sending again: the same text, reply
+/// target, mentions and input mode. Provenance (run, discussion, depth) is not compared.
+fn same_message(
+    message: &agt_im::Message,
+    body: &str,
+    reply_to: Option<&MessageId>,
+    metadata: &serde_json::Value,
+) -> bool {
+    let chosen =
+        |value: &serde_json::Value| (value["mentions"].clone(), value["input_mode"].clone());
+    message.body == body
+        && message.reply_to_id.as_ref() == reply_to
+        && chosen(&message.metadata) == chosen(metadata)
+}
+
+/// The request key already sent a different message: say which, so the caller knows it
+/// was delivered instead of resending it under another wording.
+fn key_conflict(message: &agt_im::Message) -> crate::ToolError {
+    let mut error = crate::ToolError::new(
+        "conflict",
+        "This request_key already sent a different message, shown in details; it was delivered. Do not resend it reworded. Use a new request_key only for a genuinely new message.",
+    );
+    error.field = Some("request_key".into());
+    let preview: String = message.body.chars().take(200).collect();
+    error.details = Some(Box::new(serde_json::json!({"existing_message": {
+        "id": message.id, "seq": message.seq, "body": preview,
+        "mentions": message.metadata["mentions"], "created_at": message.created_at,
+    }})));
+    error
 }
