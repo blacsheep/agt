@@ -54,7 +54,7 @@ All three are configurable under **Settings** (运行设置); see [Scheduler](..
 | Action | Web console | CLI |
 | --- | --- | --- |
 | Stop all agents in this conversation | **Stop agents in this group** (停止本群 Agent) next to the title, or `/stop` | `agt schedule end <conversation>` |
-| Pause (running replies finish first) | **Pause replies** (暂停回复) in the status bar above the messages | `agt schedule pause <conversation>` |
+| Pause (running replies finish first; while paused, timer reminders still arrive but wait for you to resume or write, and goal reviews stop) | **Pause replies** (暂停回复) in the status bar above the messages | `agt schedule pause <conversation>` |
 | Resume, extend the time limit, or answer messages saved without auto-reply | **Continue** (继续回复) next to the title | `agt schedule resume <conversation>` / `agt schedule start <conversation>` |
 | Reset the agents' context, keep the history | `/new` or `/clear` | `agt schedule reset <conversation> --actor <you>` |
 

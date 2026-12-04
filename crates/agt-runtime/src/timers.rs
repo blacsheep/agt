@@ -403,8 +403,9 @@ fn fire(store: &ScheduleStore, im: &ImStore, timer: &mut Timer, now: i64) -> Res
         }),
         idempotency_key: None,
     })?;
-    // Exactly what a person's message does: start or renew this conversation's discussion.
-    store.authorize_human(
+    // What a person's message does: start or renew this conversation's discussion. A
+    // discussion a person paused stays paused; the reminder waits for them in it.
+    store.authorize_automatic(
         sent.message.id.as_str(),
         &timer.conversation,
         sent.message.seq,

@@ -232,6 +232,42 @@ impl ScheduleStore {
         Ok(())
     }
 
+    /// A message that a timer or goal review posts as a person. It starts or renews a
+    /// discussion as theirs does, except that a discussion a person paused stays paused:
+    /// automation never overrides a person's pause. The message joins that discussion and
+    /// is handled once a person resumes it or writes.
+    pub(crate) fn authorize_automatic(
+        &self,
+        message: &str,
+        conversation: &str,
+        seq: i64,
+        now: i64,
+    ) -> Result<()> {
+        if let Some(discussion) = self.paused_discussion(conversation)? {
+            self.connection.execute(
+                "INSERT OR IGNORE INTO human_messages VALUES(?1,?2)",
+                params![message, discussion],
+            )?;
+            agt_storage::wake::notify(&self.home);
+            return Ok(());
+        }
+        self.authorize_human(message, conversation, seq, now)
+    }
+
+    /// The conversation's current discussion, when a person has paused it.
+    pub(crate) fn paused_discussion(&self, conversation: &str) -> Result<Option<String>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT id,state FROM discussions WHERE conversation=?1 AND state!='ended' ORDER BY rowid DESC LIMIT 1",
+                [conversation],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?
+            .filter(|(_, state)| state == "paused")
+            .map(|(id, _)| id))
+    }
+
     /// Give an active discussion a specific lifetime, as a timer that starts it asks.
     pub(crate) fn set_discussion_expiry(&self, discussion: &str, expires: i64) -> Result<()> {
         self.connection.execute(
@@ -1049,6 +1085,44 @@ mod tests {
                 .claim("2", "scheduler:two", LEASE_MS + 1)
                 .unwrap()
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn automation_never_lifts_a_pause_a_person_set() {
+        let (_home, mut store) = fixture();
+        store.authorize_human("human-1", "chat", 1, 0).unwrap();
+        let discussion = store.human_discussion("human-1").unwrap().unwrap();
+        store.control("chat", "pause", 0).unwrap();
+        // A timer or goal review posting as the person joins the paused discussion only.
+        store.authorize_automatic("timer-1", "chat", 2, 10).unwrap();
+        assert_eq!(
+            store.human_discussion("timer-1").unwrap().as_deref(),
+            Some(discussion.as_str())
+        );
+        assert_eq!(
+            store.discussion(&discussion).unwrap().unwrap().state,
+            DiscussionState::Paused
+        );
+        assert_eq!(
+            store.paused_discussion("chat").unwrap().as_deref(),
+            Some(discussion.as_str())
+        );
+        // The person writing lifts it, as before.
+        store.authorize_human("human-2", "chat", 3, 20).unwrap();
+        assert_eq!(
+            store.discussion(&discussion).unwrap().unwrap().state,
+            DiscussionState::Active
+        );
+        assert_eq!(store.paused_discussion("chat").unwrap(), None);
+        // Without a pause, automation starts or renews discussions exactly as a person does.
+        store.control("chat", "end", 0).unwrap();
+        store.authorize_automatic("timer-2", "chat", 4, 30).unwrap();
+        let fresh = store.human_discussion("timer-2").unwrap().unwrap();
+        assert_ne!(fresh, discussion);
+        assert_eq!(
+            store.discussion(&fresh).unwrap().unwrap().state,
+            DiscussionState::Active
         );
     }
 
