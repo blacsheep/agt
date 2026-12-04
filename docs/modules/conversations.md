@@ -44,7 +44,7 @@ agt tool call --principal me message_history --args '{"conversation":"<id>"}'
 | Parameter | Meaning |
 | --- | --- |
 | `mentions` | Identities asked to respond in a group |
-| `request_key` | Makes sending idempotent: the same key with the same content sends once |
+| `request_key` | Makes sending idempotent: the same key with the same content (body, reply target, mentions, input mode) sends once, including when an agent sends it again on a later wake; different content is refused, and the error shows the message the key already sent |
 | `policy` | An identity's response policy in a conversation |
 
 ## All parameters
@@ -79,7 +79,7 @@ Every identity has these tools; the identity is fixed by the host and cannot be 
 | --- | --- | --- |
 | `conversation` | yes | Target conversation |
 | `body` | yes | Text (Markdown) |
-| `request_key` | yes | Idempotency key. Reuse it only for identical content. |
+| `request_key` | yes | Idempotency key. Reuse it only for identical content; a resend returns the first message (`duplicate: true`). |
 | `mentions` | no | Identities to mention |
 | `reply_to` | no | ID of a message in the same conversation |
 | `input_mode` | no | When an agent that is already running receives it: `steering` (at its next tool boundary, default for people) or `follow_up` (after its current work, default for agents) |

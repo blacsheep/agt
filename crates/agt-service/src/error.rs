@@ -154,9 +154,14 @@ impl ToolError {
                     "not_found",
                     "Referenced item was not found; obtain an ID from list/history tools.",
                 ),
-                NotMember { .. } | PermissionDenied(_) => Self::new(
+                // Also what a mistyped id gets: say so without revealing which ids exist.
+                NotMember { .. } => Self::new(
                     "permission_denied",
-                    "Your fixed identity lacks active membership or the required role.",
+                    "You are not an active member of a conversation with this id. Copy ids exactly from tool results; conversation_list shows the conversations you are in.",
+                ),
+                PermissionDenied(_) => Self::new(
+                    "permission_denied",
+                    "Your role in this conversation does not allow this action, such as changing members or roles without being an owner or admin.",
                 ),
                 AlreadyExists(_) => Self::new(
                     "already_exists",

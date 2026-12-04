@@ -44,7 +44,7 @@ agt tool call --principal me message_history --args '{"conversation":"<id>"}'
 | 参数 | 含义 |
 | --- | --- |
 | `mentions` | 群里被要求回应的身份 |
-| `request_key` | 使发送幂等：相同 key 和相同内容只发送一次 |
+| `request_key` | 使发送幂等：相同 key 和相同内容（正文、回复对象、提及、输入模式）只发送一次，Agent 之后被唤醒时再次发送也算同一条；内容不同会被拒绝，错误中会给出这个 key 已经发出的那条消息 |
 | `policy` | 某个身份在某个会话中的响应策略 |
 
 ## 全部参数
@@ -79,7 +79,7 @@ agt tool call --principal me message_history --args '{"conversation":"<id>"}'
 | --- | --- | --- |
 | `conversation` | 是 | 目标会话 |
 | `body` | 是 | 正文（Markdown） |
-| `request_key` | 是 | 幂等键。只在内容完全相同时复用。 |
+| `request_key` | 是 | 幂等键。只在内容完全相同时复用；重发会返回第一次发出的消息（`duplicate: true`）。 |
 | `mentions` | 否 | 要提及的身份 |
 | `reply_to` | 否 | 同一会话中某条消息的 ID |
 | `input_mode` | 否 | 正在运行的 Agent 何时收到这条消息：`steering`（下一个工具边界，人发送时的默认值）或 `follow_up`（当前工作结束后，Agent 发送时的默认值） |
