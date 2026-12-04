@@ -238,7 +238,7 @@ fn create(
         );
     }
     let timer = Timer {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: agt_im::short_id("tmr"),
         conversation,
         name,
         text,

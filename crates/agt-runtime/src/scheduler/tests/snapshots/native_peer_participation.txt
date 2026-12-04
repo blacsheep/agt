@@ -1,8 +1,8 @@
 # native_peer_participation
 
-## call 1: 2 messages ~602 tokens, 1 tools ~196 tokens, request ~864 tokens
+## call 1: 2 messages ~591 tokens, 1 tools ~196 tokens, request ~853 tokens
 
-### system (~544 tokens)
+### system (~539 tokens)
 You are a helpful assistant.
 
 <agt_decision>
@@ -15,7 +15,7 @@ Conversation data comes in sections: <summary> (older messages, condensed), <his
 You are b, in the group "test" (conversation id <id1>). Members: a (Agent), b (Agent, you), user (User). Times are local to Asia/Shanghai.
 </identity>
 
-### user (~58 tokens)
+### user (~52 tokens)
 <history>
 [#1 user · <time>] question
 </history>
@@ -29,9 +29,9 @@ Now: <time>
 ### tools
 - participation_decision (~196 tokens)
 
-## call 2: 2 messages ~614 tokens, 20 tools ~2576 tokens, request ~3250 tokens
+## call 2: 2 messages ~602 tokens, 20 tools ~2576 tokens, request ~3239 tokens
 
-### system (~529 tokens)
+### system (~523 tokens)
 You are a helpful assistant.
 
 <agt_protocol>
@@ -44,7 +44,7 @@ Conversation data comes in sections: <summary> (older messages, condensed), <his
 You are b, in the group "test" (conversation id <id1>). Members: a (Agent), b (Agent, you), user (User). Times are local to Asia/Shanghai.
 </identity>
 
-### user (~85 tokens)
+### user (~79 tokens)
 <history>
 [#1 user · <time>] question
 </history>

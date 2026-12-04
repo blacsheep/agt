@@ -4,8 +4,30 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+/// Lowercase Crockford base32: digits and letters without i, l, o and u, which are the
+/// easiest to misread or mistype.
+const ID_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+
+/// A new identifier that models can copy reliably: a kind prefix and 12 random base32
+/// characters (60 bits), such as `c-7k2m9qx4tb3n`, instead of a 36-character UUID that
+/// models mistype. The prefix also keeps one kind of id from passing for another.
+/// Identifiers are opaque: ids made earlier, including UUIDs, stay valid.
+pub fn short_id(prefix: &str) -> String {
+    // The low 60 bits of a v4 UUID hold none of its fixed version or variant bits.
+    let mut bits = Uuid::new_v4().as_u128();
+    let mut tail = [0u8; 12];
+    for slot in tail.iter_mut().rev() {
+        *slot = ID_ALPHABET[(bits & 31) as usize];
+        bits >>= 5;
+    }
+    format!(
+        "{prefix}-{}",
+        std::str::from_utf8(&tail).expect("ascii alphabet")
+    )
+}
+
 macro_rules! define_id {
-    ($name:ident) => {
+    ($name:ident, $prefix:literal) => {
         #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
         #[serde(transparent)]
         pub struct $name(String);
@@ -16,7 +38,7 @@ macro_rules! define_id {
             }
 
             pub fn generate() -> Self {
-                Self(Uuid::new_v4().to_string())
+                Self(short_id($prefix))
             }
 
             pub fn as_str(&self) -> &str {
@@ -54,10 +76,10 @@ macro_rules! define_id {
     };
 }
 
-define_id!(PrincipalId);
-define_id!(ConversationId);
-define_id!(MessageId);
-define_id!(EventId);
+define_id!(PrincipalId, "p");
+define_id!(ConversationId, "c");
+define_id!(MessageId, "m");
+define_id!(EventId, "e");
 
 /// A participant in the IM system.  The core deliberately does not depend on
 /// the agent resource model; an agent can be represented by the `Agent` kind
@@ -248,4 +270,22 @@ pub struct ImEvent {
 pub struct EventPage {
     pub events: Vec<ImEvent>,
     pub next_cursor: Option<i64>,
+}
+
+#[cfg(test)]
+mod short_id_tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_short_prefixed_and_unambiguous() {
+        let id = ConversationId::generate();
+        let (prefix, tail) = id.as_str().split_once('-').unwrap();
+        assert_eq!(prefix, "c");
+        assert_eq!(tail.len(), 12);
+        assert!(tail.bytes().all(|b| ID_ALPHABET.contains(&b)));
+        assert!(!tail.contains(['i', 'l', 'o', 'u']));
+        let many: std::collections::BTreeSet<_> = (0..10_000).map(|_| short_id("t")).collect();
+        assert_eq!(many.len(), 10_000);
+        assert!(MessageId::generate().as_str().starts_with("m-"));
+    }
 }

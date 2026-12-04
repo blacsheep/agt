@@ -1163,7 +1163,8 @@ mod tests {
         .unwrap();
         // Change one character in the middle, as a model retyping the id might.
         let mut typo: Vec<char> = chat.chars().collect();
-        typo[15] = if typo[15] == '0' { '1' } else { '0' };
+        let middle = typo.len() / 2;
+        typo[middle] = if typo[middle] == '0' { '1' } else { '0' };
         let typo: String = typo.into_iter().collect();
         assert_ne!(typo, chat);
         let error = agent
