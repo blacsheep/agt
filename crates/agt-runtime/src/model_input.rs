@@ -88,6 +88,9 @@ pub(crate) struct Turn<'a> {
     pub working: Option<&'a [Value]>,
     pub messages: &'a [Value],
     pub now: &'a str,
+    /// Root runs this identity already had, in all and in this conversation. Each wake is
+    /// a new run, so a role prompt's "when you start" steps would otherwise be redone.
+    pub earlier_runs: Option<(u64, u64)>,
 }
 
 pub(crate) fn input(turn: &Turn<'_>) -> String {
@@ -108,6 +111,13 @@ pub(crate) fn input(turn: &Turn<'_>) -> String {
         sections.push(decision.clone());
     }
     sections.push(section("new_messages", &messages(turn.messages, true)));
+    if let Some((all, here)) = turn.earlier_runs {
+        sections.push(if all == 0 {
+            "This is your first request as this identity.".to_owned()
+        } else {
+            format!("You have handled {all} earlier requests as this identity, {here} of them in this conversation; this is not a fresh start.")
+        });
+    }
     sections.push(format!("Now: {}", short_time(turn.now)));
     sections.join("\n\n")
 }
@@ -294,6 +304,7 @@ pub(crate) mod tests {
             working: None,
             messages: &new,
             now: "now",
+            earlier_runs: None,
         });
         assert_eq!(first_new_body(&text), "two\nlines");
         assert_eq!(
@@ -351,6 +362,7 @@ pub(crate) mod tests {
             working: None,
             messages: &new,
             now: "2026-11-22T13:42:00+08:00",
+            earlier_runs: None,
         });
         assert_eq!(
             text,

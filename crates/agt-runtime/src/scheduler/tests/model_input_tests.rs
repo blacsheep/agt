@@ -294,6 +294,56 @@ fn model_input_direct_message() {
 }
 
 #[test]
+fn a_later_request_says_it_is_not_a_fresh_start() {
+    let (home, user, group) = fixture();
+    let chat = user
+        .call("direct_create", json!({"principal":"a"}))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut scheduler = begin(home.path(), &user, &chat);
+    let task = claim(&mut scheduler, "a");
+    let mut model = Recorder::new(vec![]);
+    execute(home.path(), task, &mut model, &CancellationToken::new()).unwrap();
+    let first = model.calls[0].0[1]["content"].as_str().unwrap().to_owned();
+    assert!(
+        first.contains("This is your first request as this identity."),
+        "{first}"
+    );
+    // A second request in the same chat, and a third in the group.
+    for (conversation, key) in [(chat.as_str(), "again"), (group.as_str(), "group")] {
+        let sent = user
+            .call("message_send", json!({"conversation":conversation,"body":"@a next","mentions":["a"],"request_key":key}))
+            .unwrap();
+        start_discussion(
+            home.path(),
+            conversation,
+            Some(sent["message"]["id"].as_str().unwrap()),
+        )
+        .unwrap();
+        scheduler.scan().unwrap();
+        let task = claim(&mut scheduler, "a");
+        execute(home.path(), task, &mut model, &CancellationToken::new()).unwrap();
+    }
+    let input = |n: usize| model.calls[n].0[1]["content"].as_str().unwrap().to_owned();
+    assert!(
+        input(1).contains(
+            "You have handled 1 earlier requests as this identity, 1 of them in this conversation"
+        ),
+        "{}",
+        input(1)
+    );
+    assert!(
+        input(2).contains(
+            "You have handled 2 earlier requests as this identity, 0 of them in this conversation"
+        ),
+        "{}",
+        input(2)
+    );
+}
+
+#[test]
 fn model_input_group_with_history() {
     let (home, user, chat) = fixture();
     fixed_zone(home.path());
