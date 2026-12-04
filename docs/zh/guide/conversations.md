@@ -54,7 +54,7 @@ Harness Agent（Codex、Claude Code、DeepSeek Harness）支持 `mentioned` 和 
 | 操作 | Web 控制台 | CLI |
 | --- | --- | --- |
 | 停止本会话中的所有 Agent | 标题旁的**停止本群 Agent**，或 `/stop` | `agt schedule end <会话>` |
-| 暂停（正在进行的回复会先完成） | 消息区上方状态栏中的**暂停回复** | `agt schedule pause <会话>` |
+| 暂停（正在进行的回复会先完成；暂停期间定时提醒照常发出，但要等你继续或发言后才会处理，目标审核也会暂停） | 消息区上方状态栏中的**暂停回复** | `agt schedule pause <会话>` |
 | 继续、延长授权期限，或回复未开启自动回复时保存的消息 | 标题旁的**继续回复** | `agt schedule resume <会话>` / `agt schedule start <会话>` |
 | 重置 Agent 的上下文，保留聊天记录 | `/new` 或 `/clear` | `agt schedule reset <会话> --actor <你>` |
 

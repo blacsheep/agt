@@ -146,6 +146,22 @@ fn a_quiet_workspace_asks_the_goal_owner_once_per_quiet_spell() {
 }
 
 #[test]
+fn a_paused_conversation_gets_no_goal_reviews_until_a_person_returns() {
+    let (home, mut scheduler, chat, id) = goal_fixture();
+    // The person pauses the conversation; however long it stays quiet, nobody is asked.
+    scheduler.store.control(&chat, "pause", now_ms()).unwrap();
+    rewind(&scheduler, 200_000);
+    crate::goals::review_due(home.path(), &scheduler.store).unwrap();
+    assert!(reviews(home.path(), &chat).is_empty());
+    assert_eq!(goal(&scheduler, &id)["reviews"], 0);
+    // Once they resume, the next quiet spell brings the review.
+    scheduler.store.control(&chat, "resume", now_ms()).unwrap();
+    rewind(&scheduler, 200_000);
+    crate::goals::review_due(home.path(), &scheduler.store).unwrap();
+    assert_eq!(reviews(home.path(), &chat).len(), 1);
+}
+
+#[test]
 fn reviews_where_only_the_owner_acts_pause_the_goal_until_a_person_speaks() {
     let (home, scheduler, chat, id) = goal_fixture();
     rewind(&scheduler, 200_000);
