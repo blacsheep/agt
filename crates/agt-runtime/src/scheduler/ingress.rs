@@ -3,13 +3,14 @@ use super::im;
 use crate::TaskState;
 use crate::{ScheduleStore, ScheduledTask, schedule_store::now_ms};
 use agt_im::{DeliveryState, PrincipalKind};
-use agt_service::BindingStore;
+use agt_service::{BindingStore, ResponsePolicy};
 use anyhow::Result;
 use std::path::Path;
 
 pub(crate) fn scan_inputs(home: &Path, store: &mut ScheduleStore) -> Result<()> {
     let im = im(home)?;
-    for binding in BindingStore::open(home)?.list()? {
+    let bindings = BindingStore::open(home)?;
+    for binding in bindings.list()? {
         let mut after = 0;
         loop {
             let page = im.deliveries_after(&binding.principal, true, 200, None, after)?;
@@ -80,6 +81,26 @@ pub(crate) fn scan_inputs(home: &Path, store: &mut ScheduleStore) -> Result<()> 
                     a.iter()
                         .any(|p| p.as_str() == Some(binding.principal.as_str()))
                 });
+                // Under `mentioned` or `manual` the policy reads the same for every engine,
+                // so a message it will not admit is settled here instead of becoming a task
+                // that admission claims only to skip. `all` depends on the engine (a Harness
+                // treats it as `mentioned`) and is left to admission, as is explicit work.
+                if route.is_none() {
+                    let policy = bindings.policy(&message.conversation_id, &binding)?;
+                    if matches!(policy, ResponsePolicy::Mentioned | ResponsePolicy::Manual) {
+                        let direct = im.get_conversation(&message.conversation_id)?.kind
+                            == agt_im::ConversationKind::Direct;
+                        if !policy.admits(direct, mentioned) {
+                            im.update_delivery(
+                                delivery.id,
+                                DeliveryState::Skipped,
+                                None,
+                                Some("response policy"),
+                            )?;
+                            continue;
+                        }
+                    }
+                }
                 let now = now_ms();
                 store.ingest(ScheduledTask {
                     id: route

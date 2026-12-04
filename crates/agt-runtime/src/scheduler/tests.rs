@@ -1839,6 +1839,60 @@ fn external_group_transcript_preserves_senders_order_and_each_body_once() {
 }
 
 #[test]
+fn a_message_the_policy_will_not_admit_never_becomes_a_task() {
+    let (home, user, chat) = fixture();
+    let path = home.path();
+    BindingStore::open(path)
+        .unwrap()
+        .set_policy(
+            &ConversationId::new(&chat),
+            &PrincipalId::new("b"),
+            ResponsePolicy::Mentioned,
+        )
+        .unwrap();
+    // The discussion's opening message mentions nobody: b answers only mentions, a answers all.
+    let scheduler = begin(path, &user, &chat);
+    let opening = scheduler.store.tasks().unwrap()[0].message.clone();
+    let tasks = |s: &Scheduler| {
+        s.store
+            .tasks()
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.principal, t.message))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        tasks(&scheduler),
+        [("a".to_owned(), opening.clone())],
+        "b got a task it would only skip"
+    );
+    let delivery = |message: &str| {
+        im(path)
+            .unwrap()
+            .delivery_status(&MessageId::new(message))
+            .unwrap()
+            .into_iter()
+            .find(|d| d.principal_id.as_str() == "b")
+            .unwrap()
+    };
+    let settled = delivery(&opening);
+    assert_eq!(settled.state, agt_im::DeliveryState::Skipped);
+    assert_eq!(settled.error.as_deref(), Some("response policy"));
+    // A mention still reaches b.
+    let sent = user
+        .call("message_send", json!({"conversation":chat,"body":"@b your turn","mentions":["b"],"request_key":"mention-b"}))
+        .unwrap();
+    start_discussion(path, &chat, Some(sent["message"]["id"].as_str().unwrap())).unwrap();
+    let mut scheduler = scheduler;
+    scheduler.scan().unwrap();
+    assert!(
+        tasks(&scheduler)
+            .iter()
+            .any(|(p, m)| p == "b" && m == sent["message"]["id"].as_str().unwrap())
+    );
+}
+
+#[test]
 fn mentioned_policy_answers_only_mentions_and_reply_mentions_wake_members() {
     let (home, user, chat) = fixture();
     let path = home.path();

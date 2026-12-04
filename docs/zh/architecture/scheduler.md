@@ -21,7 +21,7 @@
 | `scheduler/decision.rs` | 参与判断，产出 silent / wait / ready |
 | `scheduler/completion.rs` | Run 结算、带围栏的发布与汇报义务 |
 
-一条普通消息的去向由三条规则决定：入队时记录是否需要参与判断（显式任务及其通知、人类消息和提及都不需要，只有未被提及的 Agent 消息需要）；准入时按生效的响应策略判断能否回复（Harness 的 `all` 按 `mentioned` 处理）；只有 Native Agent 会调用参与判断模型，Harness 直接执行。`routing.rs` 中的真值表测试固定了三者组合后的结果。
+一条普通消息的去向由三条规则决定：入队时记录是否需要参与判断（显式任务及其通知、人类消息和提及都不需要，只有未被提及的 Agent 消息需要）；准入时按生效的响应策略判断能否回复（Harness 的 `all` 按 `mentioned` 处理）；只有 Native Agent 会调用参与判断模型，Harness 直接执行。`routing.rs` 中的真值表测试固定了三者组合后的结果。响应策略为 `mentioned` 或 `manual` 时，这条规则对 Native 和 Harness 相同，所以入队时就能判定：不会被接纳的消息直接把投递标为跳过（原因 `response policy`），不再生成一个准入时才跳过的任务。`all` 对 Harness 按 `mentioned` 处理、取决于引擎，仍由准入判断；显式任务及其通知不经过这一步。
 
 已领取任务的路径是 `admission → context → 参与判断或 Run → completion`。参与判断在进入回复准入前释放执行槽，不会直接落入执行。模型与外部调用都在短事务围栏之外；发布前仍复查领取状态。`ScheduleStore` 负责持久化、原子领取和计数状态转换。
 
