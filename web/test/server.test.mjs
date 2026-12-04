@@ -50,6 +50,18 @@ test('malformed inputs and internal failures do not expose host details', async 
   assert.doesNotMatch(await failed.text(), /private-host-secret/);
 });
 
+/** Wait until a message's deliveries are settled without a task, as a policy that will not
+    admit it leaves them: skipped when scanned, no task, no model call. */
+async function skippedByPolicy(request, message) {
+  let status = [];
+  for (let i = 0; i < 500; i++) {
+    status = await (await request('/api/read', { name: 'message_status', args: { message_id: message } })).json();
+    if (status.length && status.every(d => d.state === 'skipped')) return status;
+    await new Promise(ok => setTimeout(ok, 20));
+  }
+  assert.fail(`deliveries were not skipped: ${JSON.stringify(status)}`);
+}
+
 async function settled(request, message) {
   for (let i = 0; i < 2000; i++) {
     const value = await (await request('/api/activity')).json();
@@ -149,9 +161,12 @@ test('real CLI: resources, binding, chat, observation, safe errors, persistent s
   assert.equal((await error.json()).error.field, 'reply_to');
   await run.startScheduler();
   await request('/api/reply', { action: 'start', conversation: group.id, confirm: true }); // manual policy: no paid call
-  const activity = await settled(request);
+  // Under manual the delivery is settled as skipped when it is scanned: no task, no paid call.
+  const status = await skippedByPolicy(request, (await call('message_send', args)).message.id);
+  assert.deepEqual(status.map(d => [d.principal, d.state, d.error]), [['researcher', 'skipped', 'response policy']]);
+  const activity = await (await request('/api/activity')).json();
   assert.equal(activity.runs.length, 0);
-  assert.equal(activity.scheduler.tasks[0].state, 'skipped');
+  assert.equal(activity.scheduler.tasks.length, 0);
   assert.equal((await request('/api/conversation', { action: 'delete', conversation: group.id })).status, 400);
   assert.equal((await request('/api/conversation', { action: 'delete', conversation: group.id, confirm: true })).status, 200);
   let list = await (await request('/api/read', { name: 'conversation_list' })).json();
@@ -166,9 +181,9 @@ test('real CLI: resources, binding, chat, observation, safe errors, persistent s
   assert.equal((await request('/api/conversation', { action: 'delete', conversation: other.id, confirm: true })).status, 400);
   const auto = await request('/api/tool', { name: 'message_send', args: { ...args, request_key: 'auto' }, auto_reply: true });
   assert.equal(auto.status, 200);
-  const done = await settled(request, (await auto.json()).message.id);
-  assert.ok(done.scheduler.tasks.every(t => t.state === 'skipped'));
-  assert.equal(done.scheduler.tasks[0].conversation, group.id);
+  await skippedByPolicy(request, (await auto.json()).message.id);
+  const done = await (await request('/api/activity')).json();
+  assert.equal(done.scheduler.tasks.length, 0);
   assert.equal(done.runs.length, 0); // manual policy never invokes a model
 });
 
