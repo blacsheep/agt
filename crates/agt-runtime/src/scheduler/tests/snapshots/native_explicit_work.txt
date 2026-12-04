@@ -1,6 +1,6 @@
 # native_explicit_work
 
-## call 1: 2 messages ~627 tokens, 44 tools ~6861 tokens, request ~7547 tokens
+## call 1: 2 messages ~639 tokens, 44 tools ~6861 tokens, request ~7559 tokens
 
 ### system (~504 tokens)
 You are a helpful assistant.
@@ -15,7 +15,7 @@ Conversation data comes in sections: <summary> (older messages, condensed), <his
 You are a, in the group "test" (conversation id <id1>). Members: a (Agent, you), b (Agent), user (User). Times are local to Asia/Shanghai.
 </identity>
 
-### user (~123 tokens)
+### user (~135 tokens)
 <history>
 [#1 user · <time>] question
 </history>
@@ -26,6 +26,8 @@ You are a, in the group "test" (conversation id <id1>). Members: a (Agent, you),
   
   This is an explicit work request. Return a substantive final result or explain the failure. The framework records and reports your final result to the requester; do not use [[silent]].
 </new_messages>
+
+This is your first request as this identity.
 
 Now: <time>
 

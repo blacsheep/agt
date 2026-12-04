@@ -29,7 +29,7 @@ Now: <time>
 ### tools
 - participation_decision (~196 tokens)
 
-## call 2: 2 messages ~602 tokens, 20 tools ~2576 tokens, request ~3238 tokens
+## call 2: 2 messages ~614 tokens, 20 tools ~2576 tokens, request ~3250 tokens
 
 ### system (~529 tokens)
 You are a helpful assistant.
@@ -44,7 +44,7 @@ Conversation data comes in sections: <summary> (older messages, condensed), <his
 You are b, in the group "test" (conversation id <id1>). Members: a (Agent), b (Agent, you), user (User). Times are local to Asia/Shanghai.
 </identity>
 
-### user (~73 tokens)
+### user (~85 tokens)
 <history>
 [#1 user · <time>] question
 </history>
@@ -54,6 +54,8 @@ You earlier decided to participate (relevant_expertise).
 <new_messages>
 [#2 a · <time> · id <id2>] peer idea
 </new_messages>
+
+This is your first request as this identity.
 
 Now: <time>
 
