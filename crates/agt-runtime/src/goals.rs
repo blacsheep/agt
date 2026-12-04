@@ -505,6 +505,11 @@ fn review(
         goal.updated_at = now;
         return save(store, goal);
     }
+    // A person paused this conversation: no reviews until they resume it or write, rather
+    // than one queued review per quiet interval.
+    if store.paused_discussion(&goal.conversation)?.is_some() {
+        return Ok(());
+    }
     let number = goal.reviews + 1;
     let sent = im.send_message(SendMessageRequest {
         conversation_id: ConversationId::new(&goal.conversation),
@@ -519,7 +524,7 @@ fn review(
         idempotency_key: None,
     })?;
     // Like a timer, the review starts a discussion as the goal's person.
-    store.authorize_human(
+    store.authorize_automatic(
         sent.message.id.as_str(),
         &goal.conversation,
         sent.message.seq,
