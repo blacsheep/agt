@@ -1090,6 +1090,30 @@ impl ImStore {
         get_message_from_connection(&connection, message_id)
     }
 
+    /// The message `sender` already sent to `conversation` under `client_message_id`.
+    pub fn message_by_client_id(
+        &self,
+        conversation_id: &ConversationId,
+        sender_id: &PrincipalId,
+        client_message_id: &str,
+    ) -> Result<Option<Message>> {
+        let connection = self.lock()?;
+        let id: Option<String> = connection
+            .query_row(
+                "SELECT id FROM messages
+                 WHERE conversation_id = ?1 AND sender_id = ?2 AND client_message_id = ?3",
+                params![
+                    conversation_id.as_str(),
+                    sender_id.as_str(),
+                    client_message_id
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
+        id.map(|id| get_message_from_connection(&connection, &MessageId::new(id)))
+            .transpose()
+    }
+
     /// When the workspace last showed activity: the newest message anywhere, leaving out
     /// goal reviews (messages with `goal_review` metadata) and the replies to them, and,
     /// if given, messages from `except`.
