@@ -188,6 +188,14 @@ fn prepare_input(
                     working: (deciding && !active.is_empty()).then_some(presence.as_slice()),
                     messages: &admitted.batch,
                     now: &now,
+                    earlier_runs: if deciding {
+                        None
+                    } else {
+                        Some(
+                            crate::RunStore::open(home)?
+                                .earlier_runs(&task.principal, &task.conversation)?,
+                        )
+                    },
                 }),
             })
         }

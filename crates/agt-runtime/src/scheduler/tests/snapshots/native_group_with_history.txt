@@ -1,6 +1,6 @@
 # native_group_with_history
 
-## call 1: 2 messages ~612 tokens, 20 tools ~2576 tokens, request ~3247 tokens
+## call 1: 2 messages ~624 tokens, 20 tools ~2576 tokens, request ~3259 tokens
 
 ### system (~529 tokens)
 You are a helpful assistant.
@@ -15,7 +15,7 @@ Conversation data comes in sections: <summary> (older messages, condensed), <his
 You are a, in the group "test" (conversation id <id1>). Members: a (Agent, you), b (Agent), user (User). Times are local to Asia/Shanghai.
 </identity>
 
-### user (~83 tokens)
+### user (~95 tokens)
 <history>
 [#1 user · <time>] The login page needs a redesign.
 [#2 b · <time>] I suggest a simpler layout.
@@ -25,6 +25,8 @@ You are a, in the group "test" (conversation id <id1>). Members: a (Agent, you),
 <new_messages>
 [#3 user · <time> · id <id2>] question
 </new_messages>
+
+This is your first request as this identity.
 
 Now: <time>
 
