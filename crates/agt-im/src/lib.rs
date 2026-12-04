@@ -12,6 +12,6 @@ pub use model::{
     Conversation, ConversationId, ConversationKind, ConversationMember, ConversationState,
     ConversationSummary, EventId, EventPage, ImEvent, MemberRole, Message, MessageId,
     MessageListOptions, MessagePage, Principal, PrincipalId, PrincipalInput, PrincipalKind,
-    SendMessageOutcome, SendMessageRequest,
+    SendMessageOutcome, SendMessageRequest, short_id,
 };
 pub use store::ImStore;

@@ -57,7 +57,7 @@ impl Normalizer {
         let mut out = String::with_capacity(text.len());
         let mut i = 0;
         while i < bytes.len() {
-            if let Some(len) = uuid_at(bytes, i) {
+            if let Some(len) = uuid_at(bytes, i).or_else(|| short_id_at(bytes, i)) {
                 let id = &text[i..i + len];
                 let n = match self.ids.iter().position(|known| known == id) {
                     Some(n) => n,
@@ -89,6 +89,27 @@ fn uuid_at(b: &[u8], i: usize) -> Option<usize> {
     });
     let bounded = i == 0 || !b[i - 1].is_ascii_alphanumeric();
     (ok && bounded).then_some(36)
+}
+
+/// A generated id such as `c-7k2m9qx4tb3n`: a 1 to 3 letter prefix, a hyphen and 12
+/// base32 characters, not followed by more of them.
+fn short_id_at(b: &[u8], i: usize) -> Option<usize> {
+    if i > 0 && b[i - 1].is_ascii_alphanumeric() {
+        return None;
+    }
+    let prefix = b[i..]
+        .iter()
+        .take(4)
+        .take_while(|c| c.is_ascii_lowercase())
+        .count();
+    if !(1..=3).contains(&prefix) || b.get(i + prefix) != Some(&b'-') {
+        return None;
+    }
+    let start = i + prefix + 1;
+    let tail = b.get(start..start + 12)?;
+    let base32 = |c: &u8| c.is_ascii_digit() || (c.is_ascii_lowercase() && !b"ilou".contains(c));
+    let ends = b.get(start + 12).is_none_or(|c| !c.is_ascii_alphanumeric());
+    (tail.iter().all(base32) && ends).then_some(prefix + 13)
 }
 
 /// `2026-11-22T13:42:00+08:00` as written by `clock::local`, or the
@@ -475,6 +496,12 @@ fn snapshot_normalizer_is_stable() {
             "{a} {b} {a} at 2026-11-22T13:42:00+08:00 or 2026-11-22 13:42"
         )),
         "<id1> <id2> <id1> at <time> or <time>"
+    );
+    assert_eq!(
+        norm.text(
+            "send to c-7k2m9qx4tb3n, reply m-0a1b2c3d4e5f; not re-design or abc-defghjkmnpqrs"
+        ),
+        "send to <id3>, reply <id4>; not re-design or abc-defghjkmnpqrs"
     );
     assert_eq!(
         indent_json(r#"{"z":1,"a":{"k":"x,y:{}"},"e":[]}"#).unwrap(),
