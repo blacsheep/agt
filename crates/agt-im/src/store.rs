@@ -146,6 +146,25 @@ impl ImStore {
         Ok(())
     }
 
+    /// The direct conversation between two principals, if it exists. Never creates one.
+    pub fn find_direct(
+        &self,
+        first: &PrincipalId,
+        second: &PrincipalId,
+    ) -> Result<Option<ConversationId>> {
+        let (principal_a, principal_b) = canonical_pair(first, second);
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT conversation_id FROM direct_pairs
+                 WHERE principal_a = ?1 AND principal_b = ?2",
+                params![principal_a.as_str(), principal_b.as_str()],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .map(ConversationId::new))
+    }
+
     pub fn create_direct(&self, first: &PrincipalId, second: &PrincipalId) -> Result<Conversation> {
         if first == second {
             return Err(ImError::InvalidInput(

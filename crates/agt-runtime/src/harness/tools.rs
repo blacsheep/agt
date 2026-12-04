@@ -47,7 +47,7 @@ impl ToolBridge<'_> {
         if name == "message_send"
             && current_chat
                 .as_ref()
-                .is_some_and(|chat| args["conversation"] == chat.as_str())
+                .is_some_and(|chat| service.send_target(args).as_deref() == Some(chat.as_str()))
         {
             anyhow::bail!(
                 "Return your final answer to reply in the current chat; AGT publishes it automatically. framework_message_send may contact other conversations only."

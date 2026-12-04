@@ -1366,6 +1366,56 @@ fn model_loop_continues_beyond_old_hundred_step_ceiling() {
 }
 
 #[test]
+fn a_send_by_principal_to_the_triggering_chat_counts_as_replying_there() {
+    let home = home();
+    let user = hosted(home.path(), agt_service::ResponsePolicy::Mentioned);
+    let direct = user
+        .call("direct_create", json!({"principal":"a"}))
+        .unwrap();
+    let trigger = user
+        .call(
+            "message_send",
+            json!({"conversation":direct["id"],"body":"hi","request_key":"trigger"}),
+        )
+        .unwrap();
+    let mut req = request();
+    req.trigger = Some(agt_runtime::MessageTrigger {
+        message_id: agt_im::MessageId::new(trigger["message"]["id"].as_str().unwrap()),
+        conversation_id: agt_im::ConversationId::new(direct["id"].as_str().unwrap()),
+        principal: PrincipalId::new("a"),
+        depth: 1,
+    });
+    let mut model = Script::new(vec![
+        (
+            "default/a",
+            calls(vec![call(
+                "dm",
+                "framework_message_send",
+                json!({"principal":"user","body":"answered by name","request_key":"dm"}),
+            )]),
+        ),
+        ("default/a", text("answered by name")),
+    ]);
+    let record = Runtime::open(home.path(), &mut model, &DefaultMcpClientFactory)
+        .unwrap()
+        .run(req, &CancellationToken::new())
+        .unwrap();
+    assert_eq!(record.state, RunState::Completed);
+    // The send already replied in the triggering chat, so the final answer is not posted again.
+    assert_eq!(record.output.as_deref(), Some("[[silent]]"));
+    let history = user
+        .call("message_history", json!({"conversation":direct["id"]}))
+        .unwrap();
+    let bodies: Vec<_> = history["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["body"].clone())
+        .collect();
+    assert_eq!(bodies, [json!("hi"), json!("answered by name")]);
+}
+
+#[test]
 fn identical_sends_with_new_keys_publish_once_per_run() {
     let home = home();
     let user = hosted(home.path(), agt_service::ResponsePolicy::Mentioned);
