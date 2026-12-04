@@ -1,6 +1,6 @@
 # native_direct_message
 
-## call 1: 2 messages ~567 tokens, 20 tools ~2523 tokens, request ~3150 tokens
+## call 1: 2 messages ~567 tokens, 20 tools ~2576 tokens, request ~3203 tokens
 
 ### system (~525 tokens)
 You are a helpful assistant.
@@ -35,7 +35,7 @@ Now: <time>
 - framework_member_add (~80 tokens)
 - framework_member_remove (~120 tokens)
 - framework_response_policy (~96 tokens)
-- framework_message_send (~420 tokens)
+- framework_message_send (~473 tokens)
 - framework_message_history (~128 tokens)
 - framework_message_inbox (~95 tokens)
 - framework_message_ack (~76 tokens)

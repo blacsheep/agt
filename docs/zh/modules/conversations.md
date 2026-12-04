@@ -77,7 +77,8 @@ agt tool call --principal me message_history --args '{"conversation":"<id>"}'
 
 | 参数 | 必填 | 含义 |
 | --- | --- | --- |
-| `conversation` | 是 | 目标会话 |
+| `conversation` | 与 `principal` 二选一 | 目标会话 |
+| `principal` | 与 `conversation` 二选一 | 发给你和这位成员的私聊；私聊不存在时自动创建，和 `direct_create` 得到的是同一个会话 |
 | `body` | 是 | 正文（Markdown） |
 | `request_key` | 是 | 幂等键。只在内容完全相同时复用；重发会返回第一次发出的消息（`duplicate: true`）。 |
 | `mentions` | 否 | 要提及的身份 |
