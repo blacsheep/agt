@@ -77,7 +77,8 @@ Every identity has these tools; the identity is fixed by the host and cannot be 
 
 | Parameter | Required | Meaning |
 | --- | --- | --- |
-| `conversation` | yes | Target conversation |
+| `conversation` | this or `principal` | Target conversation |
+| `principal` | this or `conversation` | Send to your direct chat with this member, created if it does not exist yet; the same chat `direct_create` returns |
 | `body` | yes | Text (Markdown) |
 | `request_key` | yes | Idempotency key. Reuse it only for identical content; a resend returns the first message (`duplicate: true`). |
 | `mentions` | no | Identities to mention |

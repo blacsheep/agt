@@ -28,6 +28,25 @@ impl ToolService {
             work: None,
         })
     }
+    /// The conversation a message_send call would post to: its `conversation`, or the
+    /// existing direct chat with its `principal`. Never creates a chat, so hosts can
+    /// check the target (for example against the current conversation) before the send.
+    pub fn send_target(&self, args: &Value) -> Option<String> {
+        if let Some(conversation) = args["conversation"].as_str() {
+            return Some(conversation.to_owned());
+        }
+        let principal = args["principal"].as_str()?;
+        self.messaging
+            .im
+            .find_direct(
+                &self.messaging.actor.principal,
+                &PrincipalId::new(principal),
+            )
+            .ok()
+            .flatten()
+            .map(|id| id.to_string())
+    }
+
     /// Every tool with its full description, for CLI listings and MCP clients.
     pub fn schemas(&self) -> Vec<Value> {
         self.schemas_for(crate::catalog::Audience::Everyone)
@@ -470,6 +489,7 @@ impl ToolService {
                 json!({"updated":true})
             }
             "message_send" => {
+                let args = direct_target(m, args)?;
                 serde_json::to_value(m.send(serde_json::from_value::<MessageInput>(args)?)?)?
             }
             "message_history" => {
@@ -542,6 +562,37 @@ fn edit_distance(a: &str, b: &str) -> usize {
         }
     }
     row[b.len()]
+}
+
+/// message_send addresses either a conversation or one member; a member means the direct
+/// chat with them, found or created here, after the host has authorized the send.
+fn direct_target(m: &crate::Messaging, mut args: Value) -> Result<Value> {
+    let principal = args.as_object_mut().and_then(|a| a.remove("principal"));
+    match (args.get("conversation").and_then(Value::as_str), principal) {
+        (Some(_), Some(_)) => Err(ToolError::invalid(
+            Some("principal"),
+            "Give either conversation or principal, not both.",
+        )
+        .into()),
+        (None, None) => Err(ToolError::invalid(
+            Some("conversation"),
+            "Give conversation, or principal to send to your direct chat with that member.",
+        )
+        .into()),
+        (Some(_), None) => Ok(args),
+        (None, Some(principal)) => {
+            let principal = principal
+                .as_str()
+                .filter(|p| !p.trim().is_empty())
+                .ok_or_else(|| {
+                    ToolError::invalid(Some("principal"), "principal must be a member id.")
+                })?;
+            let chat =
+                m.im.create_direct(&m.actor.principal, &PrincipalId::new(principal))?;
+            args["conversation"] = json!(chat.id);
+            Ok(args)
+        }
+    }
 }
 
 fn schema(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
@@ -624,9 +675,9 @@ fn schemas(role: Role, resource_management: bool) -> Vec<Value> {
         ),
         schema(
             "message_send",
-            "Send ordinary conversation content as your fixed identity; use task_request for work whose result must be tracked, and task_report for a task report obligation. Reuse request_key only for identical content; never resend a successful message under a new key. Sending the same message again under the same key, even from a later Run, returns the first one with duplicate: true; a conflict error shows the message the key already sent. <native>In an ordinary Native chat run, a successful send to the triggering conversation suppresses automatic final publication; explicit task runs reject sends to the triggering conversation, so return the reply as your final answer there.</native> <harness>Harness runs reject sends to the triggering conversation; return the reply as your final answer there.</harness> mentions ask those members to respond: they are member ids (member_list shows ids and display names), not display names, and a wrong one is refused with the member list. Sending does not wait for agents. input_mode is steering (at the next safe tool boundary) or follow_up (after the current task); the default is steering for humans, follow_up for agents. It does not bypass response policy.",
-            json!({"conversation":string,"body":string,"request_key":string,"input_mode":{"type":["string","null"],"enum":["steering","follow_up",null]},"mentions":{"type":"array","items":string},"reply_to":{"type":["string","null"],"description":"Existing message ID in this conversation. Omit or null for a new message; blank strings are treated as absent."}}),
-            &["conversation", "body", "request_key"],
+            "Send ordinary conversation content as your fixed identity, to a conversation or, with principal instead, to your direct chat with one member; use task_request for work whose result must be tracked, and task_report for a task report obligation. Reuse request_key only for identical content; never resend a successful message under a new key. Sending the same message again under the same key, even from a later Run, returns the first one with duplicate: true; a conflict error shows the message the key already sent. <native>In an ordinary Native chat run, a successful send to the triggering conversation suppresses automatic final publication; explicit task runs reject sends to the triggering conversation, so return the reply as your final answer there.</native> <harness>Harness runs reject sends to the triggering conversation; return the reply as your final answer there.</harness> mentions ask those members to respond: they are member ids (member_list shows ids and display names), not display names, and a wrong one is refused with the member list. Sending does not wait for agents. input_mode is steering (at the next safe tool boundary) or follow_up (after the current task); the default is steering for humans, follow_up for agents. It does not bypass response policy.",
+            json!({"conversation":string,"body":string,"request_key":string,"input_mode":{"type":["string","null"],"enum":["steering","follow_up",null]},"mentions":{"type":"array","items":string},"reply_to":{"type":["string","null"],"description":"Existing message ID in this conversation. Omit or null for a new message; blank strings are treated as absent."},"principal":{"type":"string","description":"Instead of conversation: a member id, to send to your direct chat with them (found or created)."}}),
+            &["body", "request_key"],
         ),
         schema(
             "message_history",
@@ -1001,6 +1052,72 @@ mod tests {
                 .contains("not an active member of a conversation with this id"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn message_send_reaches_one_member_by_principal() {
+        let home = tempfile::tempdir().unwrap();
+        let im = agt_im::ImStore::open(home.path().join("im/im.db")).unwrap();
+        for id in ["owner", "a", "b"] {
+            im.create_principal(PrincipalInput {
+                id: PrincipalId::new(id),
+                kind: if id == "owner" {
+                    PrincipalKind::User
+                } else {
+                    PrincipalKind::Agent
+                },
+                display_name: id.into(),
+                metadata: json!({}),
+            })
+            .unwrap();
+        }
+        let a = ToolService::open(
+            home.path(),
+            Actor {
+                principal: PrincipalId::new("a"),
+                role: Role::Participant,
+                automated_depth: Some(1),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            a.send_target(&json!({"principal":"b"})),
+            None,
+            "nothing is created before the send"
+        );
+        let first = a
+            .call(
+                "message_send",
+                json!({"principal":"b","body":"one","request_key":"k1"}),
+            )
+            .unwrap();
+        let chat = first["message"]["conversation_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            a.send_target(&json!({"principal":"b"})).as_deref(),
+            Some(chat.as_str())
+        );
+        // The same chat as direct_create, on later sends too.
+        assert_eq!(
+            a.call("direct_create", json!({"principal":"b"})).unwrap()["id"],
+            chat.as_str()
+        );
+        let second = a
+            .call(
+                "message_send",
+                json!({"principal":"b","body":"two","request_key":"k2"}),
+            )
+            .unwrap();
+        assert_eq!(second["message"]["conversation_id"], chat.as_str());
+        for args in [
+            json!({"principal":"b","conversation":chat,"body":"x","request_key":"k3"}),
+            json!({"body":"x","request_key":"k4"}),
+        ] {
+            let error = serde_json::to_value(a.call("message_send", args).unwrap_err()).unwrap();
+            assert_eq!(error["code"], "invalid_arguments", "{error}");
+        }
     }
 
     #[test]

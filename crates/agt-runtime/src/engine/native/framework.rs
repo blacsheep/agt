@@ -7,6 +7,20 @@ impl NativeRun<'_, '_> {
         call: &ToolCall,
         arguments: Value,
     ) -> Result<ToolOutput> {
+        let mut arguments = arguments;
+        // A send to a member's existing direct chat is a send to that chat: name it, so
+        // the checks below and the per-Run deduplication see the real target.
+        if call.function.name == "framework_message_send"
+            && arguments.get("conversation").is_none()
+            && let Some(chat) = self
+                .framework
+                .as_ref()
+                .and_then(|f| f.service.send_target(&arguments))
+            && let Some(args) = arguments.as_object_mut()
+        {
+            args.remove("principal");
+            args.insert("conversation".into(), json!(chat));
+        }
         let publishes_here = call.function.name == "framework_message_send"
             && self.record.request.trigger.as_ref().is_some_and(|t| {
                 arguments["conversation"].as_str() == Some(t.conversation_id.as_str())
@@ -14,7 +28,6 @@ impl NativeRun<'_, '_> {
         // Within this Run, identical successful sends share the first key even
         // if the model invents a new call ID/key. Keep service validation and
         // membership checks on every invocation rather than returning a cache.
-        let mut arguments = arguments;
         let send_identity = if call.function.name == "framework_message_send" {
             serde_json::from_value::<agt_service::MessageInput>(arguments.clone())
                 .ok()
