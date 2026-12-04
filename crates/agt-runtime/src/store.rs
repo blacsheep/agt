@@ -207,7 +207,7 @@ impl RunStore {
             return Ok((serde_json::from_str(&json)?, false));
         }
         let record = RunRecord {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: agt_im::short_id("r"),
             parent_run_id: parent.map(str::to_owned),
             request: request.clone(),
             state: RunState::Running,

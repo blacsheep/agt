@@ -1,8 +1,8 @@
 # native_explicit_work
 
-## call 1: 2 messages ~639 tokens, 44 tools ~6861 tokens, request ~7559 tokens
+## call 1: 2 messages ~622 tokens, 44 tools ~6861 tokens, request ~7543 tokens
 
-### system (~504 tokens)
+### system (~498 tokens)
 You are a helpful assistant.
 
 <agt_protocol>
@@ -15,7 +15,7 @@ Conversation data comes in sections: <summary> (older messages, condensed), <his
 You are a, in the group "test" (conversation id <id1>). Members: a (Agent, you), b (Agent), user (User). Times are local to Asia/Shanghai.
 </identity>
 
-### user (~135 tokens)
+### user (~124 tokens)
 <history>
 [#1 user · <time>] question
 </history>

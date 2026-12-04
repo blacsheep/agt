@@ -1,8 +1,8 @@
 # native_direct_message
 
-## call 1: 2 messages ~579 tokens, 20 tools ~2576 tokens, request ~3215 tokens
+## call 1: 2 messages ~568 tokens, 20 tools ~2576 tokens, request ~3204 tokens
 
-### system (~525 tokens)
+### system (~519 tokens)
 You are a helpful assistant.
 
 <agt_protocol>
@@ -15,7 +15,7 @@ Conversation data comes in sections: <summary> (older messages, condensed), <his
 You are a, in a direct chat (conversation id <id1>). Members: a (Agent, you), user (User). Times are local to Asia/Shanghai.
 </identity>
 
-### user (~54 tokens)
+### user (~49 tokens)
 <new_messages>
 [#1 user · <time> · id <id2>] question
 </new_messages>

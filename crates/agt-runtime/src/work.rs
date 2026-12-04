@@ -271,7 +271,7 @@ impl WorkLedger {
         }
         let now = crate::schedule_store::now_ms();
         let item = WorkItem {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: agt_im::short_id("t"),
             priority: request.priority,
             priority_reason: None,
             deferred: None,

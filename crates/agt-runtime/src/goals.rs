@@ -194,7 +194,7 @@ fn create(
     }
     let now = now_ms();
     let goal = Goal {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: agt_im::short_id("g"),
         owner,
         conversation,
         text: text(&input.text)?,
