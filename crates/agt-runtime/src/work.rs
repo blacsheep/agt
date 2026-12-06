@@ -15,7 +15,7 @@ mod dispatch;
 pub(crate) mod execution_policy;
 pub(crate) mod queue;
 mod reporting;
-pub(crate) use reporting::notification_obligation;
+pub(crate) use reporting::{notification_obligation, settle_continued};
 pub(crate) mod triage;
 pub(crate) mod wait;
 pub use control::TaskControl;
@@ -66,6 +66,10 @@ pub struct WorkRequest {
     pub parent_id: Option<String>,
     #[serde(default)]
     pub retry_of: Option<String>,
+    /// The task whose result this one carries on: requested while handling that result,
+    /// it reports to the same conversation and takes over its report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
     pub requester: String,
     pub assignee: String,
     pub origin_conversation: String,

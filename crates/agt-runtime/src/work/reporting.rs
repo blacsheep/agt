@@ -61,6 +61,54 @@ pub(crate) fn notification_obligation(
     }))
 }
 
+/// A requester that carries a result on in a follow-up task has not dropped it: the
+/// follow-up reports to the same conversation. When the notification Run ends without its
+/// own report, agt reports the hand-over, so the person sees the work goes on and the
+/// earlier result is not left owing a report.
+pub(crate) fn settle_continued(
+    home: &Path,
+    store: &ScheduleStore,
+    task: &crate::ScheduledTask,
+) -> Result<bool> {
+    let Some(obligation) = notification_obligation(home, store, task)? else {
+        return Ok(false);
+    };
+    if obligation["report_required"] != true {
+        return Ok(false);
+    }
+    let (Some(id), Some(seq)) = (
+        obligation["task_id"].as_str(),
+        obligation["event_seq"].as_i64(),
+    ) else {
+        return Ok(false);
+    };
+    let next: Option<String> = store
+        .connection
+        .query_row(
+            "SELECT id FROM work_items WHERE requester=?1
+             AND (json_extract(request_json,'$.follows')=?2 OR json_extract(request_json,'$.retry_of')=?2)
+             ORDER BY rowid DESC LIMIT 1",
+            params![task.principal, id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(next) = next else {
+        return Ok(false);
+    };
+    let body = format!(
+        "[AGT task {id} → {next}]\nThis result is carried on by task {next}; its result will be reported here."
+    );
+    let changed = store.connection.execute(
+        "UPDATE work_reports SET body=?2,actor=?3 WHERE event_seq=?1 AND body IS NULL AND message_id IS NULL",
+        params![seq, body, task.principal],
+    )? > 0;
+    if changed {
+        let mut item = read(&store.connection, id)?;
+        super::actions::save_event(&store.connection, &mut item, "report_requested", false)?;
+    }
+    Ok(changed)
+}
+
 impl TaskControl {
     pub(super) fn report(&self, args: Value) -> Result<Value> {
         let operation = |store: &ScheduleStore| -> Result<Value> {

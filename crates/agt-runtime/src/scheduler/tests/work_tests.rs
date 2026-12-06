@@ -1023,3 +1023,150 @@ fn unavailable_hints_dispatch_new_work_promptly() {
     producer.join().unwrap();
     result.unwrap();
 }
+
+#[test]
+fn follow_up_task_reports_where_the_request_began_and_takes_over_the_report() {
+    // Handling a result in the chat with the worker, the requester redoes the work in a
+    // new task instead of reporting: the person must still hear about it in their chat.
+    struct FollowUp {
+        step: usize,
+        args: Value,
+    }
+    impl ModelClient for FollowUp {
+        fn complete(
+            &mut self,
+            _: &ResolvedAgent,
+            messages: &[Value],
+            _: &[Value],
+        ) -> crate::Result<Value> {
+            self.step += 1;
+            if self.step == 1 {
+                return Ok(
+                    json!({"role":"assistant","tool_calls":[{"id":"follow","type":"function","function":{"name":"framework_task_request","arguments":self.args.to_string()}}]}),
+                );
+            }
+            let result: Value =
+                serde_json::from_str(messages.last().unwrap()["content"].as_str().unwrap())
+                    .unwrap();
+            assert!(result.get("code").is_none(), "{result}");
+            Ok(json!({"role":"assistant","content":"[[silent]]"}))
+        }
+    }
+    let (home, user, chat) = fixture();
+    mount_tasks(home.path(), "a");
+    let a = ToolService::open(
+        home.path(),
+        Actor {
+            principal: PrincipalId::new("a"),
+            role: Role::Participant,
+            automated_depth: None,
+        },
+    )
+    .unwrap();
+    let direct = a.call("direct_create", json!({"principal":"b"})).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut scheduler = begin(home.path(), &user, &chat);
+    let lead = claim(&mut scheduler, "a");
+    let control = TaskControl::hosted(
+        home.path(),
+        Actor {
+            principal: PrincipalId::new("a"),
+            role: Role::Participant,
+            automated_depth: Some(1),
+        },
+        lead.clone(),
+    );
+    let first = control
+        .call("task_request", json!({"assignee":"b","conversation":direct,"input":"synthesize audio","request_key":"first"}))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut lead = lead;
+    lead.state = TaskState::Completed;
+    scheduler.store.update(&lead, now_ms()).unwrap();
+    crate::work::reconcile(home.path()).unwrap();
+    scheduler.scan().unwrap();
+    let task = claim_work(&mut scheduler, &first);
+    execute(
+        home.path(),
+        task,
+        &mut Answer(json!({"role":"assistant","content":"stopped at clip 20: connection reset"})),
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    crate::work::reconcile(home.path()).unwrap();
+    scheduler.scan().unwrap();
+    let notice = scheduler
+        .store
+        .tasks()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.work_notification)
+        .unwrap();
+    assert_eq!(notice.conversation, direct);
+    renew_lease(&scheduler);
+    let notice = scheduler
+        .store
+        .claim(&notice.id, &scheduler.owner, now_ms())
+        .unwrap()
+        .unwrap();
+    execute(
+        home.path(),
+        notice.clone(),
+        &mut FollowUp {
+            step: 0,
+            args: json!({"assignee":"b","conversation":direct,"input":"resume the audio from the cache","request_key":"second"}),
+        },
+        &CancellationToken::new(),
+    )
+    .unwrap();
+
+    let ledger = WorkLedger::open(home.path()).unwrap();
+    let second = ledger
+        .pending_execution()
+        .unwrap()
+        .into_iter()
+        .find(|w| w.request.request_key == "second")
+        .unwrap();
+    assert_eq!(second.request.origin_conversation, chat);
+    assert_eq!(second.request.report_to, direct);
+    assert_eq!(second.request.follows.as_deref(), Some(first.as_str()));
+    // The hand-over is the report, so the notification is done rather than failed.
+    assert_eq!(
+        scheduler.store.get(&notice.id).unwrap().state,
+        TaskState::Completed
+    );
+    scheduler.tick(false).unwrap();
+    let messages = im(home.path())
+        .unwrap()
+        .list_messages(
+            &ConversationId::new(&chat),
+            &PrincipalId::new("user"),
+            MessageListOptions {
+                limit: 100,
+                before: None,
+                after: None,
+            },
+        )
+        .unwrap()
+        .messages;
+    let handover = format!("[AGT task {first} → {}]", second.id);
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|m| m.body.starts_with(&handover))
+            .count(),
+        1
+    );
+    assert!(
+        !WorkLedger::open(home.path())
+            .unwrap()
+            .inbox("a", 0, 20)
+            .unwrap()
+            .iter()
+            .any(|e| e.work_id == first)
+    );
+}
