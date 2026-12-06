@@ -199,6 +199,7 @@ impl TaskControl {
         input.execution_policy.validate()?;
         let operation = |store: &ScheduleStore| -> Result<Value> {
             let im = open_im(&self.home)?;
+            let mut follows = None;
             let (origin, discussion) = if let Some(task) = &self.task {
                 if self.actor.principal.as_str() != task.principal
                     || input
@@ -208,7 +209,15 @@ impl TaskControl {
                 {
                     bail!("invalid hosted task context");
                 }
-                (task.conversation.clone(), task.discussion.clone())
+                // Handling a task result happens in the chat with the worker, which the
+                // person who asked never reads: a follow-up reports where the request began.
+                match continued(&im, store, task, self.actor.principal.as_str())? {
+                    Some((previous, origin)) => {
+                        follows = Some(previous);
+                        (origin, task.discussion.clone())
+                    }
+                    None => (task.conversation.clone(), task.discussion.clone()),
+                }
             } else {
                 self.actor.require_manager()?;
                 if im.get_principal(&self.actor.principal)?.kind != PrincipalKind::User {
@@ -263,6 +272,7 @@ impl TaskControl {
                     .filter(|t| !t.work_notification)
                     .and_then(|t| t.work_id.clone()),
                 retry_of: None,
+                follows,
                 requester: self.actor.principal.to_string(),
                 assignee: input.assignee.clone(),
                 origin_conversation: origin.clone(),
@@ -464,6 +474,26 @@ pub(super) fn member(im: &ImStore, chat: &str, principal: &str) -> Result<()> {
         bail!("active identity and conversation membership required");
     }
     Ok(())
+}
+/// The task a result notification is about and the conversation its request began in,
+/// when `actor` requested it there and can still report to it.
+fn continued(
+    im: &ImStore,
+    store: &ScheduleStore,
+    task: &crate::ScheduledTask,
+    actor: &str,
+) -> Result<Option<(String, String)>> {
+    let Some(id) = task.work_id.as_deref().filter(|_| task.work_notification) else {
+        return Ok(None);
+    };
+    let previous = read(&store.connection, id)?;
+    if previous.request.requester != actor
+        || previous.request.discussion != task.discussion
+        || member(im, &previous.request.origin_conversation, actor).is_err()
+    {
+        return Ok(None);
+    }
+    Ok(Some((previous.id, previous.request.origin_conversation)))
 }
 pub(crate) fn check_task_scope(home: &Path, store: &ScheduleStore, id: &str) -> Result<()> {
     check_scope(home, store, &read(&store.connection, id)?)

@@ -41,7 +41,7 @@ agt tool call --principal lead task_get --args '{"task_id":"<id>"}'
 
 | 工具 | 参数 | 含义 |
 | --- | --- | --- |
-| `task_request` | `assignee`, `conversation`, `input`, `request_key`, `priority?`, `execution_policy?`, `source_message?` | 为任务排队。返回 `queued`，不代表完成。`input` 最多 120 KiB。`source_message` 供人从 CLI 调用时使用：授权讨论的那条消息。 |
+| `task_request` | `assignee`, `conversation`, `input`, `request_key`, `priority?`, `execution_policy?`, `source_message?` | 为任务排队。返回 `queued`，不代表完成。`input` 最多 120 KiB。`source_message` 供人从 CLI 调用时使用：授权讨论的那条消息。在处理另一个任务的结果时发起，新任务会接续那个请求：汇报到请求最初所在的会话，并记录 `follows`；请求者没有另外汇报时，agt 会替之前的结果发一条交接说明。 |
 | `task_get` | `task_id` | 状态、结果、阻塞原因、汇报和通知状态、revision |
 | `task_list` | `conversation?`, `queued_only?`, `limit?`, `before?` | 你发出和收到的任务，从新到旧。把最后的 `list_cursor` 作为 `before`。 |
 | `task_report` | `task_id`, `expected_revision`, `body` | 向任务的原会话发布汇报。收到结果后必须执行；普通消息不算。 |
