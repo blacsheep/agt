@@ -578,7 +578,7 @@ fn review_body(
     waited: Option<(i64, String)>,
 ) -> Result<String> {
     let mut body = format!(
-        "[AGT goal review {}]\nGoal: {}\nDone when: {}\n\nNothing has happened in this workspace for {} minutes and this goal is still open (review {number}). Decide now, with tools rather than words: if the goal is met, call goal_complete with the evidence. If work is stuck, unblock it: mention or message whoever should act next, retry or reassign tasks, or fix what blocks them. If it can only continue after a person answers, call goal_wait_human and ask them.",
+        "[AGT goal review {}]\nGoal: {}\nDone when: {}\n\nNothing has happened in this workspace for {} minutes and this goal is still open (review {number}). Decide now, with tools rather than words: if the goal is met, call goal_complete with the evidence. If work is stuck, unblock it: mention or message whoever should act next, retry or reassign tasks, or fix what blocks them. If an outside service failed for a passing reason (network, timeout, rate limit), retry now or timer_create a retry a few minutes later rather than asking a person. If it can only continue after a person answers or changes something, call goal_wait_human and ask them.",
         goal.id,
         goal.text,
         goal.done_when,

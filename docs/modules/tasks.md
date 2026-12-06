@@ -41,7 +41,7 @@ agt tool call --principal lead task_get --args '{"task_id":"<id>"}'
 
 | Tool | Parameters | Meaning |
 | --- | --- | --- |
-| `task_request` | `assignee`, `conversation`, `input`, `request_key`, `priority?`, `execution_policy?`, `source_message?` | Queue a task. Returns `queued`, not completion. `input` is at most 120 KiB. `source_message` is for people calling from the CLI: the message that authorized the discussion. |
+| `task_request` | `assignee`, `conversation`, `input`, `request_key`, `priority?`, `execution_policy?`, `source_message?` | Queue a task. Returns `queued`, not completion. `input` is at most 120 KiB. `source_message` is for people calling from the CLI: the message that authorized the discussion. Requested while handling another task's result, the new task carries that request on: it reports to the conversation where the request began and records `follows`; if the requester files no report of its own, agt posts a hand-over note for the earlier result. |
 | `task_get` | `task_id` | State, result, blocking reason, report and notification state, revision |
 | `task_list` | `conversation?`, `queued_only?`, `limit?`, `before?` | Your requested and assigned tasks, newest first. Use the last `list_cursor` as `before`. |
 | `task_report` | `task_id`, `expected_revision`, `body` | Post the report to the task's original conversation. Required after a result; a normal message does not count. |

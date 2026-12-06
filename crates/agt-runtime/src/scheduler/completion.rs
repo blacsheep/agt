@@ -92,6 +92,16 @@ pub(super) fn settle(
                 return Ok(());
             }
         }
+        // A result handed on to a follow-up task counts as handled; if this cannot be
+        // recorded, the obligation stays open and the task fails as before.
+        if super::guard::guarded_store(home, task, |s| {
+            crate::work::settle_continued(home, s, task)
+                .map_err(|e| RuntimeError::Invalid(e.to_string()))
+        })
+        .unwrap_or(false)
+        {
+            agt_storage::wake::notify(home);
+        }
         let obligation = crate::work::notification_obligation(home, store, task)?;
         task.finish_published_reply(output, obligation.as_ref());
     } else {

@@ -4,6 +4,7 @@ fn request(key: &str) -> WorkRequest {
     WorkRequest {
         parent_id: None,
         retry_of: None,
+        follows: None,
         requester: "lead".into(),
         assignee: "codex".into(),
         origin_conversation: "origin".into(),
