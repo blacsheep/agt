@@ -2,6 +2,7 @@
 import json
 import pathlib
 import sys
+import time
 
 schema = {
     "type": "object",
@@ -12,6 +13,9 @@ schema = {
 mode, log = sys.argv[1:]
 if mode == "bad-schema":
     schema["properties"]["count"]["type"] = "invalid-type"
+if mode == "slow-start":
+    # A server that takes a while to come up, like npx or uvx fetching packages.
+    time.sleep(6)
 for line in sys.stdin:
     request = json.loads(line)
     method = request.get("method")

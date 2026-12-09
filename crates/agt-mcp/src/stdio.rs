@@ -19,7 +19,8 @@ use crate::protocol::{
     MCP_PROTOCOL_VERSION, McpClientEvent, McpInitializeInfo, McpTool, McpToolCallResult,
 };
 
-const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Servers started through npx or uvx may fetch packages before they answer.
+const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(10);
 

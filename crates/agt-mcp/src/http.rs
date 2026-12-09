@@ -35,7 +35,9 @@ use crate::error::{McpError, McpStderrSummary, Result};
 use crate::limits::McpLimits;
 use crate::protocol::{McpClientEvent, McpInitializeInfo, McpTool, McpToolCallResult};
 
-const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Reaching the server stays quick to fail; its handshake may take as long as a request.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -680,7 +682,7 @@ fn resolve_http_config(document: &McpDocument, limits: McpLimits) -> Result<Reso
         ));
     }
     let mut builder = reqwest::Client::builder()
-        .connect_timeout(INITIALIZE_TIMEOUT)
+        .connect_timeout(CONNECT_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none());
     if should_bypass_proxy(&parsed) {
         builder = builder.no_proxy();

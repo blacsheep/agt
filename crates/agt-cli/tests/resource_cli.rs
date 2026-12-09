@@ -480,3 +480,32 @@ fn tool_failure_cause_goes_to_stderr_only() {
         .expect("diagnostic on stderr");
     assert!(!String::from_utf8_lossy(&output.stdout).contains(&line["diagnostic: ".len()..]));
 }
+
+#[test]
+fn mcp_probe_waits_for_a_slow_starting_server() {
+    // The fixture sleeps 6 seconds before it reads requests, longer than the old limit.
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    assert!(init(&home).status.success());
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../agt-runtime/tests/fixtures/contract_mcp.py");
+    let log = temp.path().join("calls");
+    let file = temp.path().join("mcp.json");
+    let config = serde_json::json!({"mcpServers":{"slow":{"cwd":std::env::temp_dir(),"command":PYTHON,"args":[fixture,"slow-start",log]}}});
+    fs::write(&file, config.to_string()).unwrap();
+    assert!(
+        run(
+            &home,
+            &["mcp", "create", "slow", "--file", file.to_str().unwrap()]
+        )
+        .status
+        .success()
+    );
+    let output = run(&home, &["--output", "json", "mcp", "probe", "slow"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(temp.path().join("calls.starts").exists());
+}
