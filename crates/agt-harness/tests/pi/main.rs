@@ -39,6 +39,7 @@ fn fixture() -> (tempfile::TempDir, HarnessConfig) {
         auth_method: None,
         inherit_mcp_servers: true,
         workspace: Default::default(),
+        worktree_setup: None,
     };
     (dir, config)
 }

@@ -73,6 +73,17 @@ pub fn verify_repo(repo: &Path) -> Result<PathBuf> {
 
 /// Ensure an isolated Git worktree exists for `session_id` under `<home>/worktrees/`.
 pub fn ensure(home: &Path, repo: &Path, session_id: &str) -> Result<Worktree> {
+    ensure_with_setup(home, repo, session_id, None)
+}
+
+/// Ensure an isolated Git worktree exists and run `setup` once if newly created.
+/// Exposes `AGT_WORKTREE_REPO`, `AGT_WORKTREE_PATH`, and `AGT_WORKTREE_BRANCH`.
+pub fn ensure_with_setup(
+    home: &Path,
+    repo: &Path,
+    session_id: &str,
+    setup: Option<&str>,
+) -> Result<Worktree> {
     let root = verify_repo(repo)?;
     let key = slug(session_id);
     let branch = format!("agt/{key}");
@@ -111,11 +122,52 @@ pub fn ensure(home: &Path, repo: &Path, session_id: &str) -> Result<Worktree> {
             &["worktree", "add", "-b", &branch, &path_str, "HEAD"],
         )?;
     }
+
+    if let Some(script) = setup
+        && !script.trim().is_empty()
+        && let Err(error) = run_setup(&root, &path, &branch, script)
+    {
+        // Roll back the freshly created worktree so retrying after fixing setup runs it again.
+        let _ = git(&root, &["worktree", "remove", "--force", &path_str]);
+        return Err(error);
+    }
+
     Ok(Worktree {
         repo: root,
         path,
         branch,
     })
+}
+
+fn run_setup(repo: &Path, path: &Path, branch: &str, script: &str) -> Result<()> {
+    #[cfg(windows)]
+    let mut command = {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", script]);
+        cmd
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", script]);
+        cmd
+    };
+    let output = command
+        .current_dir(path)
+        .env("AGT_WORKTREE_REPO", repo)
+        .env("AGT_WORKTREE_PATH", path)
+        .env("AGT_WORKTREE_BRANCH", branch)
+        .output()
+        .context("cannot run worktree_setup command")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail: String = stderr.trim().chars().take(400).collect();
+        if detail.is_empty() {
+            bail!("worktree_setup failed with status {}", output.status);
+        }
+        bail!("worktree_setup failed: {detail}");
+    }
+    Ok(())
 }
 
 /// Check whether a worktree exists on disk and whether it has uncommitted changes.
@@ -241,5 +293,55 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let plain = tempfile::tempdir().unwrap();
         assert!(ensure(home.path(), plain.path(), "sess-1").is_err());
+    }
+
+    #[test]
+    fn setup_runs_once_with_env_and_rolls_back_on_failure() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        init_repo(repo.path());
+        std::fs::write(repo.path().join(".env.local"), "TOKEN=demo\n").unwrap();
+
+        let bad = ensure_with_setup(
+            home.path(),
+            repo.path(),
+            "setup-bad",
+            Some("echo boom >&2; exit 2"),
+        );
+        assert!(bad.unwrap_err().to_string().contains("boom"));
+        assert!(!home.path().join("worktrees/setupbad").exists());
+
+        let wt = ensure_with_setup(
+            home.path(),
+            repo.path(),
+            "setup-ok",
+            Some(r#"cp "$AGT_WORKTREE_REPO/.env.local" .env.local && printf '%s\n' "$AGT_WORKTREE_BRANCH" > .branch && echo 1 >> .runs"#),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(wt.path.join(".env.local")).unwrap(),
+            "TOKEN=demo\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.path.join(".branch"))
+                .unwrap()
+                .trim(),
+            wt.branch
+        );
+        // Re-ensuring an existing worktree must not run setup a second time.
+        let _ = ensure_with_setup(
+            home.path(),
+            repo.path(),
+            "setup-ok",
+            Some("echo 2 >> .runs"),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(wt.path.join(".runs"))
+                .unwrap()
+                .lines()
+                .count(),
+            1
+        );
     }
 }

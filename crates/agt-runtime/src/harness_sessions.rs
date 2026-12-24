@@ -190,7 +190,12 @@ impl HarnessSessions {
             .as_ref()
             .map(|w| PathBuf::from(&w.repo))
             .unwrap_or_else(|| session.config.working_directory.clone());
-        let wt = agt_harness::worktree::ensure(&self.home, &repo, &session.id)?;
+        let wt = agt_harness::worktree::ensure_with_setup(
+            &self.home,
+            &repo,
+            &session.id,
+            session.config.worktree_setup.as_deref(),
+        )?;
         self.db.execute(
             "INSERT INTO harness_worktrees(scope,repo,path,branch,created_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(scope) DO UPDATE SET repo=excluded.repo,path=excluded.path,branch=excluded.branch",
             params![
@@ -481,6 +486,7 @@ mod tests {
             auth_method: None,
             inherit_mcp_servers: true,
             workspace: WorkspaceMode::Worktree,
+            worktree_setup: None,
         };
         let sessions = HarnessSessions::open(home.path()).unwrap();
         let s1 = sessions

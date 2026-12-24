@@ -60,6 +60,10 @@ pub struct HarnessConfig {
     /// How execution sessions share or isolate `working_directory`.
     #[serde(default, skip_serializing_if = "WorkspaceMode::is_shared")]
     pub workspace: WorkspaceMode,
+    /// `worktree` mode only: optional shell command run once inside each newly created
+    /// Git worktree (with `AGT_WORKTREE_REPO`, `AGT_WORKTREE_PATH`, `AGT_WORKTREE_BRANCH`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_setup: Option<String>,
 }
 fn default_timeout() -> u64 {
     1800
@@ -93,6 +97,14 @@ impl HarnessConfig {
         }
         if !self.inherit_mcp_servers && self.engine != crate::CODEX {
             bail!("inherit_mcp_servers applies only to the codex engine");
+        }
+        if let Some(setup) = &self.worktree_setup {
+            if self.workspace != WorkspaceMode::Worktree {
+                bail!("worktree_setup applies only when workspace is worktree");
+            }
+            if setup.trim().is_empty() || setup.len() > 4096 {
+                bail!("worktree_setup must be 1..4096 bytes");
+            }
         }
         if !self.executable.is_absolute() || !self.executable.is_file() {
             bail!("executable must be an existing absolute file path on the server");
