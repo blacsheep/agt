@@ -254,13 +254,28 @@ fn unbound_run_claim_fails_as_not_started_and_is_never_requeued() {
 
 #[test]
 fn lost_scheduler_marks_bound_run_unknown_and_the_owner_can_resolve_agent_work() {
+    check_lost_work("failed", true);
+}
+
+#[test]
+fn published_report_does_not_verify_lost_work_or_retry_it_after_restart() {
+    check_lost_work("succeeded", false);
+}
+
+fn check_lost_work(outcome: &str, private: bool) {
     let (home, user, chat) = fixture();
     let mut scheduler = begin(home.path(), &user, &chat);
-    let direct = im(home.path())
-        .unwrap()
-        .create_direct(&PrincipalId::new("a"), &PrincipalId::new("b"))
-        .unwrap();
-    let id = delegate(&mut scheduler, direct.id.as_str());
+    let destination = if private {
+        im(home.path())
+            .unwrap()
+            .create_direct(&PrincipalId::new("a"), &PrincipalId::new("b"))
+            .unwrap()
+            .id
+            .to_string()
+    } else {
+        chat
+    };
+    let id = delegate(&mut scheduler, &destination);
     let task = claim_work(&mut scheduler, &id);
     let mut request = RunRequest::new("b", "executing when the scheduler died");
     request.request_key = crate::work::run_key(&id);
@@ -304,15 +319,69 @@ fn lost_scheduler_marks_bound_run_unknown_and_the_owner_can_resolve_agent_work()
             .is_err()
     );
     let owner = operator(Role::Manager);
-    let item = owner.call("task_get", json!({"task_id":id})).unwrap();
+    let get = || owner.call("task_get", json!({"task_id":id})).unwrap();
+    if !private {
+        let report = json!({
+            "task_id":id, "expected_revision":get()["revision"],
+            "body":"Independent inspection finished"
+        });
+        owner.call("task_report", report).unwrap();
+        crate::work::reconcile(home.path()).unwrap();
+        assert_eq!(get()["report"]["state"], "published");
+        assert_eq!(get()["requester_notification"], "handled");
+    }
+    let item = get();
     assert_eq!(item["state"], "outcome_unknown");
-    let resolved = owner
-        .call(
-            "task_resolve",
-            json!({"task_id":id,"expected_revision":item["revision"],"outcome":"failed","evidence":"nothing changed on disk"}),
-        )
+    assert_eq!(item["execution_status"], "outcome_unknown");
+    let status = || {
+        let store = ScheduleStore::open(home.path()).unwrap();
+        json!(store.snapshot().unwrap())
+    };
+    let history = scheduler.store.get(&task.id).unwrap();
+    assert_eq!(history.state, TaskState::Interrupted);
+    assert_eq!(history.reason.as_deref(), Some("coordinator lease expired"));
+    assert_eq!(status()["work_outcomes"][&task.id], "outcome_unknown");
+    let verify = json!({
+        "task_id":id, "expected_revision":item["revision"],
+        "outcome":outcome, "evidence":"checked actual files"
+    });
+    assert!(
+        operator(Role::Participant)
+            .call("task_resolve", verify.clone())
+            .is_err()
+    );
+    let resolved = owner.call("task_resolve", verify).unwrap();
+    assert_eq!(resolved["resolution"]["outcome"], outcome);
+    crate::work::reconcile(home.path()).unwrap();
+    let mut reopened = ScheduleStore::open(home.path()).unwrap();
+    let restart = now_ms() + 4 * crate::schedule_store::LEASE_MS;
+    assert!(reopened.acquire("scheduler:restart", restart).unwrap());
+    crate::work::reconcile(home.path()).unwrap();
+    let snapshot = status();
+    assert_eq!(snapshot["work_outcomes"][&task.id], outcome);
+    assert!(!snapshot.to_string().contains("checked actual files"));
+    assert_eq!(json!(reopened.get(&task.id).unwrap()), json!(history));
+    assert_eq!(runs.get(&run.id).unwrap().state, RunState::OutcomeUnknown);
+    assert!(!crate::work::runnable(home.path(), &reopened, &history).unwrap());
+    let listed = owner
+        .call("task_list", json!({"conversation":destination}))
         .unwrap();
-    assert_eq!(resolved["resolution"]["outcome"], "failed");
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    for view in [get(), listed[0].clone()] {
+        assert_eq!(view["state"], "outcome_unknown");
+        assert_eq!(view["execution_status"], outcome);
+        assert_eq!(view["resolution"]["evidence"], "checked actual files");
+    }
+    let args = json!({
+        "task_id":id, "expected_revision":get()["revision"],
+        "reason":"checked effects", "request_key":"manual-retry"
+    });
+    let retry = owner.call("task_retry", args);
+    if outcome == "failed" {
+        assert_eq!(retry.unwrap()["request"]["retry_of"], id);
+    } else {
+        assert!(retry.is_err());
+    }
 }
 
 #[test]

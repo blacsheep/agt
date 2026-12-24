@@ -456,9 +456,15 @@ function showRestoreChat(c) {
   formHandler(async () => { await restoreChat(c.id); $('#modal').close(); });
 }
 function discussionTasks(id) { return state.scheduler.tasks.filter(t => t.conversation === id); }
-function agentStates(tasks) {
+function memberState(task, scheduler = state.scheduler) {
+  if (task.work_notification || !['interrupted', 'outcome_unknown'].includes(task.state)) return task.state;
+  const outcome = scheduler.work_outcomes?.[task.id];
+  if (outcome === 'succeeded' || outcome === 'failed') return `verified_${outcome}`;
+  return outcome === 'outcome_unknown' ? outcome : task.state;
+}
+function agentStates(tasks, scheduler = state.scheduler) {
   const rank = t => {
-    const round = state.scheduler.discussions.find(d => d.id === t.discussion);
+    const round = scheduler.discussions?.find(d => d.id === t.discussion);
     if (round?.state === 'ended') return 2;
     return ['evaluating', 'responding', 'input'].includes(t.state) ? 0 : ['waiting', 'queued', 'ready_to_reply'].includes(t.state) ? 1 : 2;
   };
@@ -479,10 +485,10 @@ function workingState(principal) {
   const c = state.conversations.find(e => e.conversation.id === task.conversation)?.conversation;
   return { label: task.state === 'evaluating' ? $t('正在思考') : $t('正在回复'), conversation: c ? conversationName(c) : '' };
 }
-function participationView(t) {
-  const round = state.scheduler.discussions.find(d => d.id === t.discussion);
+function participationView(t, scheduler = state.scheduler) {
+  const round = scheduler.discussions?.find(d => d.id === t.discussion);
   const active = ['queued', 'evaluating', 'ready_to_reply', 'responding', 'input', 'waiting', 'blocked', 'limited'].includes(t.state);
-  if (!state.scheduler.online && active) return { label: $t('状态待确认'), tone: 'attention', source: $t('服务连接'), detail: $t('回复服务未连接，以下为最近保存的状态。') };
+  if (!scheduler.online && active) return { label: $t('状态待确认'), tone: 'attention', source: $t('服务连接'), detail: $t('回复服务未连接，以下为最近保存的状态。') };
   if (active && ['paused', 'ended', 'limited'].includes(round?.state)) {
     const running = ['evaluating', 'responding', 'input'].includes(t.state);
     if (round.state === 'ended') return {label:$t('正在停止'),tone:'attention',source:$t('会话控制'),detail:$t('停止已请求，等待执行器确认。')};
@@ -502,12 +508,14 @@ function participationView(t) {
     completed: [$t('已完成回复'), 'done', $t('处理结果'), $t('本次处理已结束，可在聊天中查看回复。')],
     failed: [$t('处理失败'), 'attention', $t('执行异常'), $t('本次处理未完成，请检查配置或连接；调试模式可查看错误。')],
     outcome_unknown: [$t('结果待核对'), 'attention', $t('执行异常'), $t('无法确认执行结果，请核对原始执行和文件改动。')],
+    verified_succeeded: [$t('已核对成功'), 'done', $t('人工核对'), $t('已记录人工核对结论，原始执行事实保留。')],
+    verified_failed: [$t('已核对失败'), 'attention', $t('人工核对'), $t('任务已核对失败，可在任务详情中手动创建重试。')],
     interrupted: [$t('回复已中断'), 'attention', $t('执行异常'), $t('回复中断，请查看运行记录。')],
     blocked: [$t('需要工具授权'), 'attention', $t('框架规则'), $t('外部工具尚未获得所需的执行授权。')],
     limited: [$t('本轮已达上限'), 'attention', $t('框架规则'), $t('已达到回复上限，发送新消息可重置。')],
     canceled: [$t('已取消'), 'muted', $t('处理结果'), $t('本次任务已取消。')],
   };
-  const [label, tone, source, detail] = views[t.state] || [$t('等待处理'), 'muted', $t('状态记录'), $t('暂无详细状态说明。')];
+  const [label, tone, source, detail] = views[memberState(t, scheduler)] || [$t('等待处理'), 'muted', $t('状态记录'), $t('暂无详细状态说明。')];
   return { label, tone, source, detail };
 }
 function presenceMarkup(t) {
@@ -561,15 +569,31 @@ function idleText(round) {
 function renderReplyStatus() {
   const id = state.conversation?.id;
   const own = canParticipate();
-  const tasks = agentStates(discussionTasks(id));
+  const history = discussionTasks(id);
+  const tasks = agentStates(history);
   const rounds = state.scheduler.discussions.filter(d => d.conversation === id);
   const running = tasks.some(t => ['evaluating', 'responding', 'input'].includes(t.state));
   const current = rounds[0];
   $('#execute').disabled = !id || !own || state.conversation.state !== 'active' || running;
   $('#reply-status').classList.toggle('hidden', !id || isObserver() || currentEntry()?.left_message_seq != null || (!current && !tasks.length && state.scheduler.online));
-  $('#reply-status').classList.toggle('problem', !state.scheduler.online || tasks.some(t => ['failed', 'blocked', 'limited', 'interrupted', 'outcome_unknown'].includes(t.state)));
+  const issues = tasks.filter(t => ['failed', 'blocked', 'limited', 'interrupted', 'outcome_unknown', 'verified_failed'].includes(memberState(t)));
+  $('#reply-status').classList.toggle('problem', !state.scheduler.online || issues.length > 0);
+  const review = history.find(t => t.work_id && !t.work_notification && memberState(t) === 'outcome_unknown');
+  const target = review || tasks.find(t => memberState(t) === 'verified_failed');
+  const button = $('#review-work');
+  button.classList.toggle('hidden', !target || isObserver());
+  button.textContent = review ? $t('查看待核对任务') : $t('查看任务详情');
+  button.onclick = target ? () => AgtTasks.show(target.work_id) : null;
   const pending = tasks.filter(t => ['evaluating', 'responding', 'ready_to_reply', 'waiting', 'queued'].includes(t.state));
-  $('#reply-detail').textContent = !state.scheduler.online ? $t('回复服务未连接 · 请重新启动服务；未完成的提醒会保留') : current?.state === 'paused' ? (running ? $t('正在暂停 · 当前回复结束后停止') : $t('已暂停 · 可点击「继续回复」')) : current?.state === 'ended' ? $t('本轮讨论已结束 · 发送新消息可开始新一轮') : current?.state === 'limited' ? (running ? $t('当前执行继续 · 后续任务等待续期') : $t('等待授权或额度续期 · 可点击「继续回复」')) : pending.length ? participationSummary(tasks) : tasks.some(t => ['failed', 'blocked', 'interrupted', 'outcome_unknown'].includes(t.state)) ? $t('部分回复未完成 · 请查看成员状态') : current?.state === 'active' ? idleText(current) : $t('本轮暂时没有新的发言');
+  $('#reply-detail').textContent = !state.scheduler.online ? $t('回复服务未连接 · 请重新启动服务；未完成的提醒会保留')
+    : current?.state === 'paused' ? (running ? $t('正在暂停 · 当前回复结束后停止') : $t('已暂停 · 可点击「继续回复」'))
+    : current?.state === 'ended' ? $t('本轮讨论已结束 · 发送新消息可开始新一轮')
+    : current?.state === 'limited' ? (running ? $t('当前执行继续 · 后续任务等待续期') : $t('等待授权或额度续期 · 可点击「继续回复」'))
+    : pending.length || running ? participationSummary(tasks)
+    : issues.some(t => ['outcome_unknown', 'verified_failed'].includes(memberState(t))) ? participationSummary(issues)
+    : issues.length ? $t('部分回复未完成 · 请查看成员状态')
+    : tasks.some(t => memberState(t) === 'verified_succeeded') ? $t('已核对成功')
+    : current?.state === 'active' ? idleText(current) : $t('本轮暂时没有新的发言');
   $('#pause-reply').classList.toggle('hidden', !own || !rounds.some(d => d.state === 'active'));
   $('#pause-reply').disabled = false;
   $('#end-reply').classList.toggle('hidden', isObserver());
@@ -762,18 +786,18 @@ function friendlyFailure(error, status) {
   if (/timeout|timed out|HTTP request/i.test(error || '')) return $t('暂时连接不到模型服务，请检查网络和服务地址，稍后发送新消息。');
   return $t('请检查模型与角色设置；也可开启调试模式查看详细原因。失败消息不会自动重跑。');
 }
-let threadSignature = '';
+let threadSignature = '', activityRequest = 0;
 async function activity() {
-  const generation = state.generation;
+  const generation = state.generation, request = ++activityRequest;
   try {
     const query = state.conversation ? '?' + new URLSearchParams({conversation: state.conversation.id, viewer: state.viewer || state.boot.principal}) : '';
-    const data = await api('activity' + query); if (generation !== state.generation) return;
+    const data = await api('activity' + query); if (generation !== state.generation || request !== activityRequest) return;
     state.runs = data.runs; state.scheduler = data.scheduler; window.AgtInteractions?.statusChanged();
     // A Run settling (or a new conversation) moves its record into the message thread.
     const threads = JSON.stringify([state.viewer, state.conversation?.id, state.runs.filter(r => r.conversation === state.conversation?.id).map(r => r.id + r.state)]);
     if (threads !== threadSignature) { threadSignature = threads; AgtRunThreads.load(); } renderReplyStatus(); renderActivity(); window.AgtTasks?.refresh();
   } catch (error) {
-    if (generation === state.generation) { state.runs=state.runs.map(r=>({...r,progress:null,tool_activity:null})); state.scheduler.online = false; window.AgtInteractions?.statusChanged(); renderReplyStatus(); renderActivity(); }
+    if (generation === state.generation && request === activityRequest) { state.runs=state.runs.map(r=>({...r,progress:null,tool_activity:null})); state.scheduler.online = false; window.AgtInteractions?.statusChanged(); renderReplyStatus(); renderActivity(); }
     throw error;
   }
 }

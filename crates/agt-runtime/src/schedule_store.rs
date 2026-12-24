@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -104,6 +105,7 @@ pub struct ScheduleStatus {
     pub online: bool,
     pub discussions: Vec<Discussion>,
     pub tasks: Vec<ScheduledTask>,
+    pub work_outcomes: BTreeMap<String, String>,
     pub usage: Vec<ReplyUsage>,
 }
 
@@ -678,9 +680,34 @@ impl ScheduleStore {
                 discussion_row(r, self.config.scheduler.replies_per_agent)
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut tasks = Vec::new();
+        let mut work_outcomes = BTreeMap::new();
+        let mut query = self.connection.prepare(
+            "SELECT t.record, COALESCE(json_extract(w.record,'$.resolution.outcome'), json_extract(w.record,'$.state'))
+             FROM tasks t LEFT JOIN work_items w
+               ON t.state IN ('interrupted','outcome_unknown') AND w.id = json_extract(t.record,'$.work_id')
+              AND t.id = 'work:' || w.id AND json_extract(w.record,'$.state') = 'outcome_unknown'
+              AND t.principal = json_extract(w.record,'$.request.assignee')
+              AND t.conversation = json_extract(w.record,'$.request.report_to')
+              AND t.discussion = json_extract(w.record,'$.request.discussion')
+             WHERE t.state IN ('queued','waiting','ready_to_reply','evaluating','responding','blocked','limited')
+                OR t.id IN (SELECT id FROM tasks ORDER BY rowid DESC LIMIT 500) ORDER BY t.rowid DESC",
+        )?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let task: ScheduledTask = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            if !task.work_notification
+                && let Some(outcome) = row.get::<_, Option<String>>(1)?
+            {
+                work_outcomes.insert(task.id.clone(), outcome);
+            }
+            tasks.push(task);
+        }
         Ok(ScheduleStatus {
             online,
             discussions,
+            tasks,
+            work_outcomes,
             usage: {
                 let mut stmt = self.connection.prepare("SELECT discussion,principal,replies FROM usage WHERE discussion IN (SELECT id FROM discussions WHERE state!='ended')")?;
                 stmt.query_map([], |r| {
@@ -692,10 +719,6 @@ impl ScheduleStore {
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?
             },
-            tasks: query_tasks(
-                &self.connection,
-                "SELECT record FROM tasks WHERE state IN ('queued','waiting','ready_to_reply','evaluating','responding','blocked','limited') OR id IN (SELECT id FROM tasks ORDER BY rowid DESC LIMIT 500) ORDER BY rowid DESC",
-            )?,
         })
     }
 
