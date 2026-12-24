@@ -4,14 +4,15 @@
 //! `session/resume` or `session/load` as the agent's capabilities allow, with agt's
 //! tools mounted as a loopback HTTP MCP server, then one `session/prompt`.
 //! Permission requests go to agt's approval flow.
-use crate::mcp_http::Bridge;
+use crate::mcp_http::{self, Bridge};
 use crate::process::Lines;
 use crate::{
     ApprovalHandler, ApprovalRequest, DeliveryProgress, Event, Execution, Failure, FailureCode,
-    HarnessConfig, ProcessDiagnostics,
+    HarnessConfig, ProcessDiagnostics, Sandbox,
 };
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -25,20 +26,29 @@ pub(crate) struct Launch {
 }
 
 impl Launch {
-    /// DeepSeek Harness has a fixed launch; a custom `acp` agent brings its own.
+    /// Built-in ACP presets have fixed launch arguments; a custom `acp` agent brings its own.
     pub(crate) fn for_harness(harness: &HarnessConfig) -> Self {
-        if harness.engine == crate::DEEPSEEK_HARNESS {
-            Self {
+        match harness.engine.as_str() {
+            crate::DEEPSEEK_HARNESS => Self {
                 name: "DeepSeek Harness".into(),
                 args: vec!["--profile".into(), "acp".into()],
                 auth_method: None,
-            }
-        } else {
-            Self {
+            },
+            crate::OPENCODE => Self {
+                name: "OpenCode".into(),
+                args: vec!["acp".into()],
+                auth_method: None,
+            },
+            crate::ANTIGRAVITY => Self {
+                name: "Antigravity".into(),
+                args: vec!["acp".into()],
+                auth_method: None,
+            },
+            _ => Self {
                 name: "ACP agent".into(),
                 args: harness.args.clone(),
                 auth_method: harness.auth_method.clone(),
-            }
+            },
         }
     }
 }
@@ -227,8 +237,7 @@ impl Acp {
             let info = self.start(harness, event)?;
             closable = info["agentCapabilities"]["sessionCapabilities"]["close"].is_object();
             let cwd = harness.working_directory.to_string_lossy().to_string();
-            let servers = json!([{"type":"http","name":"agt","url":bridge.url,
-                "headers":[{"name":"authorization","value":format!("Bearer {}", bridge.token)}]}]);
+            let servers = self.mcp_servers(&info, &bridge)?;
             let session = match execution.thread {
                 Some(id) => {
                     // A replayed history arrives as notifications while `call` waits,
@@ -247,6 +256,8 @@ impl Acp {
                         event,
                     )?;
                     turn.options = response["configOptions"].clone();
+                    turn.models = response["models"].clone();
+                    turn.modes = response["modes"].clone();
                     id.to_owned()
                 }
                 None => {
@@ -258,6 +269,8 @@ impl Acp {
                         )
                         .map_err(|e| self.explain_auth(e))?;
                     turn.options = response["configOptions"].clone();
+                    turn.models = response["models"].clone();
+                    turn.modes = response["modes"].clone();
                     response["sessionId"]
                         .as_str()
                         .with_context(|| format!("{} omitted the session id", self.launch.name))?
@@ -291,9 +304,13 @@ impl Acp {
                     }
                     continue;
                 };
-                if let Some(output) =
-                    self.frame(&frame, &mut turn, event, approvals.as_deref_mut())?
-                {
+                if let Some(output) = self.frame(
+                    &frame,
+                    &mut turn,
+                    &harness.sandbox,
+                    event,
+                    approvals.as_deref_mut(),
+                )? {
                     return Ok(output);
                 }
                 self.tools(&bridge, &validators, event, tool)?;
@@ -322,13 +339,56 @@ impl Acp {
         result
     }
 
-    /// Apply the harness model and reasoning level through the session's options.
+    /// Prefer Streamable HTTP MCP when the agent supports it; otherwise fall back
+    /// to standard ACP stdio MCP forwarded to the same loopback bridge.
+    fn mcp_servers(&self, info: &Value, bridge: &Bridge) -> Result<Value> {
+        if info["agentCapabilities"]["mcpCapabilities"]["http"] == true {
+            return Ok(json!([{
+                "type": "http",
+                "name": "agt",
+                "url": bridge.url,
+                "headers": [{"name": "authorization", "value": format!("Bearer {}", bridge.token)}],
+            }]));
+        }
+        if let Some(stdio) = mcp_http::stdio_server(bridge) {
+            return Ok(json!([stdio]));
+        }
+        bail!(
+            "{} does not accept HTTP MCP servers, and no stdio MCP bridge is available",
+            self.launch.name
+        )
+    }
+
+    /// Apply the harness sandbox mode, model and reasoning level through the session's
+    /// config options or ACP models/modes state.
     fn configure(
         &mut self,
         harness: &HarnessConfig,
         turn: &mut Turn,
         event: &mut dyn FnMut(Event<'_>) -> Result<()>,
     ) -> Result<()> {
+        if harness.sandbox == Sandbox::ReadOnly
+            && let Some(modes) = turn.modes["availableModes"].as_array()
+        {
+            let current = turn.modes["currentModeId"].as_str();
+            if let Some(mode_id) = modes.iter().find_map(|m| {
+                let id = m["id"].as_str()?;
+                matches!(
+                    id.to_ascii_lowercase().as_str(),
+                    "read_only" | "read-only" | "readonly" | "plan"
+                )
+                .then_some(id.to_owned())
+            }) && current != Some(mode_id.as_str())
+            {
+                let session = turn.session.clone();
+                let _ = self.call(
+                    "session/set_mode",
+                    json!({"sessionId": session, "modeId": mode_id}),
+                    event,
+                )?;
+            }
+        }
+        let mut model_configured = false;
         for (id, wanted) in [
             ("model", harness.model.as_deref()),
             ("reasoning_effort", harness.reasoning_effort.as_deref()),
@@ -339,6 +399,9 @@ impl Acp {
                 .and_then(|o| o.iter().find(|o| o["id"] == id))
                 .cloned()
             else {
+                if id == "model" && turn.models["availableModels"].is_array() {
+                    continue;
+                }
                 // A setting the agent cannot apply is refused, not silently dropped.
                 if let Some(wanted) = wanted {
                     bail!(
@@ -348,6 +411,9 @@ impl Acp {
                 }
                 continue;
             };
+            if id == "model" {
+                model_configured = true;
+            }
             let choices = choices(&option["options"]);
             if let Some(wanted) = wanted {
                 let (value, _) = choices
@@ -396,6 +462,51 @@ impl Acp {
                 }
             }
         }
+        if !model_configured
+            && let Some(available) = turn.models["availableModels"].as_array().cloned()
+        {
+            if let Some(wanted) = harness.model.as_deref() {
+                let selected = available
+                    .iter()
+                    .find(|m| {
+                        let id = m["modelId"].as_str().unwrap_or("");
+                        let name = m["name"].as_str().unwrap_or("");
+                        id == wanted || name == wanted || inner(id) == wanted
+                    })
+                    .with_context(|| {
+                        format!(
+                            "{} does not offer model {wanted:?}; available: {}",
+                            self.launch.name,
+                            available
+                                .iter()
+                                .filter_map(|m| m["modelId"]
+                                    .as_str()
+                                    .or_else(|| m["name"].as_str()))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    })?;
+                let model_id = selected["modelId"]
+                    .as_str()
+                    .context("ACP model entry missing modelId")?
+                    .to_owned();
+                let session = turn.session.clone();
+                let _ = self.call(
+                    "session/set_model",
+                    json!({"sessionId": session, "modelId": model_id}),
+                    event,
+                )?;
+                let label = selected["name"].as_str().unwrap_or(&model_id);
+                event(Event::Model(label))?;
+            } else if let Some(current) = turn.models["currentModelId"].as_str() {
+                let label = available
+                    .iter()
+                    .find(|m| m["modelId"].as_str() == Some(current))
+                    .and_then(|m| m["name"].as_str())
+                    .unwrap_or(current);
+                event(Event::Model(label))?;
+            }
+        }
         Ok(())
     }
 
@@ -421,6 +532,7 @@ impl Acp {
         &mut self,
         frame: &Value,
         turn: &mut Turn,
+        sandbox: &Sandbox,
         event: &mut dyn FnMut(Event<'_>) -> Result<()>,
         approvals: Option<&mut (dyn ApprovalHandler + 'h)>,
     ) -> Result<Option<String>> {
@@ -489,6 +601,9 @@ impl Acp {
                     Some("tool_call" | "tool_call_update") => {
                         let id = update["toolCallId"].as_str().unwrap_or("unknown");
                         let title = update["title"].as_str().unwrap_or("");
+                        if let Some(raw_kind) = update["kind"].as_str() {
+                            turn.tool_kinds.insert(id.to_owned(), raw_kind.to_owned());
+                        }
                         // agt's own tools (framework_*) are reported by the bridge itself.
                         if !title.contains("framework_") {
                             event(Event::ToolDetail { id, item: update })?;
@@ -507,7 +622,9 @@ impl Acp {
                     _ => {}
                 }
             }
-            Some("session/request_permission") => self.permission(frame, turn, approvals)?,
+            Some("session/request_permission") => {
+                self.permission(frame, turn, sandbox, approvals)?
+            }
             Some(_) if frame.get("id").is_some() => self.unsupported(frame)?,
             _ => {}
         }
@@ -518,6 +635,7 @@ impl Acp {
         &mut self,
         frame: &Value,
         turn: &mut Turn,
+        sandbox: &Sandbox,
         approvals: Option<&mut (dyn ApprovalHandler + 'h)>,
     ) -> Result<()> {
         let params = &frame["params"];
@@ -530,6 +648,17 @@ impl Acp {
                 .map(str::to_owned)
         };
         let (allow, reject) = (find("allow_once"), find("reject_once"));
+        if *sandbox == Sandbox::ReadOnly {
+            let call_kind = params["toolCall"]["kind"].as_str().or_else(|| {
+                params["toolCall"]["toolCallId"]
+                    .as_str()
+                    .and_then(|id| turn.tool_kinds.get(id))
+                    .map(String::as_str)
+            });
+            if matches!(call_kind, Some("execute" | "edit" | "delete" | "move")) {
+                return self.answer(&frame["id"], reject.as_deref());
+            }
+        }
         let Some(handler) = approvals else {
             return self.answer(&frame["id"], reject.as_deref());
         };
@@ -637,6 +766,9 @@ impl Acp {
 struct Turn {
     session: String,
     options: Value,
+    models: Value,
+    modes: Value,
+    tool_kinds: HashMap<String, String>,
     prompt: u64,
     text: String,
     pending: Vec<Pending>,
@@ -680,22 +812,118 @@ pub(crate) fn test(harness: &HarnessConfig) -> Result<Value> {
     harness.validate()?;
     let mut engine = Acp::new(Launch::for_harness(harness));
     let info = engine.start(harness, &mut |_| Ok(()))?;
-    if info["agentCapabilities"]["mcpCapabilities"]["http"] != true {
+    let http = info["agentCapabilities"]["mcpCapabilities"]["http"] == true;
+    if !http && !mcp_http::stdio_bridge_available() {
         bail!(
-            "{} does not accept HTTP MCP servers, which agt needs for its tools",
+            "{} does not accept HTTP MCP servers, and no stdio MCP bridge is available",
             engine.launch.name
         );
     }
-    Ok(
-        json!({"status":"connected","engine":harness.engine,"agent":info["agentInfo"],
-        "auth_methods":engine.auth_methods,"inference":false}),
-    )
+    Ok(json!({
+        "status": "connected",
+        "engine": harness.engine,
+        "agent": info["agentInfo"],
+        "auth_methods": engine.auth_methods,
+        "mcp_transport": if http { "http" } else { "stdio" },
+        "inference": false
+    }))
+}
+
+/// Discover models advertised by an ACP agent without running inference.
+pub(crate) fn models(harness: &HarnessConfig) -> Result<Value> {
+    harness.validate()?;
+    let mut engine = Acp::new(Launch::for_harness(harness));
+    let info = engine.start(harness, &mut |_| Ok(()))?;
+    let closable = info["agentCapabilities"]["sessionCapabilities"]["close"].is_object();
+    let cwd = harness.working_directory.to_string_lossy().to_string();
+    let response = engine
+        .call(
+            "session/new",
+            json!({"cwd": cwd, "mcpServers": []}),
+            &mut |_| Ok(()),
+        )
+        .map_err(|e| engine.explain_auth(e))?;
+    let session_id = response["sessionId"].as_str().unwrap_or("").to_owned();
+    let catalog = catalog_from_session(&response);
+    if closable && !session_id.is_empty() {
+        let _ = engine.send_request("session/close", json!({"sessionId": session_id}));
+    }
+    if let Some(process) = engine.process.as_mut() {
+        process.deadline = Instant::now() + Duration::from_secs(2);
+        let _ = process.receive(&mut |_| Ok(()));
+        process.close_input();
+    }
+    Ok(json!({"data": catalog}))
+}
+
+fn catalog_from_session(response: &Value) -> Vec<Value> {
+    let effort_opt = response["configOptions"]
+        .as_array()
+        .and_then(|o| o.iter().find(|o| o["id"] == "reasoning_effort"));
+    let efforts: Vec<Value> = effort_opt
+        .map(|o| {
+            choices(&o["options"])
+                .into_iter()
+                .map(|(v, _)| json!({"reasoningEffort": v}))
+                .collect()
+        })
+        .unwrap_or_default();
+    let default_effort = effort_opt.and_then(|o| o["currentValue"].as_str());
+
+    if let Some(model_opt) = response["configOptions"]
+        .as_array()
+        .and_then(|o| o.iter().find(|o| o["id"] == "model"))
+    {
+        let current = model_opt["currentValue"].as_str();
+        return choices(&model_opt["options"])
+            .into_iter()
+            .map(|(value, name)| {
+                let id = inner(&value);
+                let model_id = if id.is_empty() { value.clone() } else { id };
+                let mut entry = json!({
+                    "model": model_id,
+                    "displayName": name,
+                    "isDefault": current == Some(value.as_str()),
+                    "supportedReasoningEfforts": efforts,
+                });
+                if let Some(effort) = default_effort {
+                    entry["defaultReasoningEffort"] = json!(effort);
+                }
+                entry
+            })
+            .collect();
+    }
+
+    if let Some(available) = response["models"]["availableModels"].as_array() {
+        let current = response["models"]["currentModelId"].as_str();
+        return available
+            .iter()
+            .filter_map(|m| {
+                let id = m["modelId"].as_str()?;
+                let name = m["name"].as_str().unwrap_or(id);
+                let mut entry = json!({
+                    "model": id,
+                    "displayName": name,
+                    "isDefault": current == Some(id),
+                    "supportedReasoningEfforts": efforts,
+                });
+                if let Some(desc) = m["description"].as_str() {
+                    entry["description"] = json!(desc);
+                }
+                if let Some(effort) = default_effort {
+                    entry["defaultReasoningEffort"] = json!(effort);
+                }
+                Some(entry)
+            })
+            .collect();
+    }
+    Vec::new()
 }
 
 pub(crate) fn capabilities(engine: &str) -> Value {
-    json!({"engine":engine,"operations":["status","interactive_approval"],
+    json!({"engine":engine,"operations":["models","configure","status","interactive_approval"],
         "approval_requests":["session/request_permission"],
-        "unsupported":["models","rename","compact","skills","mcp","review","diff","fork","import"]})
+        "unsupported":["rename","compact","skills","mcp","review","diff","fork","import"]})
 }
 
 #[cfg(test)]

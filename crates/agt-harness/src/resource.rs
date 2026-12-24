@@ -58,7 +58,7 @@ fn is_inherited(value: &bool) -> bool {
 impl HarnessConfig {
     pub fn validate(&self) -> Result<()> {
         if !crate::ENGINES.contains(&self.engine.as_str()) {
-            bail!("supported execution engines: codex, claude-code, deepseek-harness, acp");
+            bail!("supported execution engines: {}", crate::ENGINES.join(", "));
         }
         // Only a custom ACP agent takes launch arguments, so a Codex harness can never be
         // started any way other than `codex app-server`.
