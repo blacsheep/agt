@@ -173,12 +173,12 @@
       const data = await api('activity?' + new URLSearchParams({ conversation: item.conversation.id, viewer: item.via }));
       if (!active(generation) || request !== detailEpoch) return;
       // Global activity responses must be restricted to the authorized selected conversation.
-      const tasks = (data.scheduler.tasks || []).filter(t => t.conversation === item.conversation.id).sort((a, b) => b.due_at - a.due_at);
-      const latest = [...new Map(tasks.map(t => t.principal).map(id => [id, tasks.find(t => t.principal === id)])).values()];
+      const tasks = (data.scheduler.tasks || []).filter(t => t.conversation === item.conversation.id);
+      const latest = agentStates(tasks, data.scheduler);
       const html = latest.map(t => {
         const decision = t.last_decision;
         const progress = data.runs.find(r => r.id === t.run_id && r.conversation === item.conversation.id)?.progress;
-        return `<article class="ix-state"><div><strong>${esc(nameOf(t.principal))}</strong><span>${esc(stateNames[t.state] || ({waiting:$t('等待中'),input:$t('已接入当前执行'),responding:$t('回复中'),queued:$t('排队中'),silent:$t('不发言'),evaluating:$t('判断中')})[t.state] || t.state)}</span></div>
+        return `<article class="ix-state"><div><strong>${esc(nameOf(t.principal))}</strong><span>${esc(participationView(t, data.scheduler).label)}</span></div>
           <p class="ix-note">${$t('框架状态 · {0}', [data.scheduler.online ? $t('调度在线') : $t('调度离线，状态待确认')])}</p>
           ${decision ? `<p><b>${$t('模型公开决策')}</b> · ${esc(({participate:$t('参与'),wait:$t('等待'),silent:$t('不发言')})[decision.action] || decision.action)}</p><p class="ix-body">${esc(decision.public_reason || $t('未记录公开理由'))}</p><small>${$t('{0} · 截至消息 #{1}', [esc(stamp(decision.decided_at)), decision.through_seq])}</small>` : `<p class="ix-note">${$t('未记录模型公开决策')}</p>`}
           ${progress ? `<p>${esc(progressLabels[progress.phase] || progress.phase)}</p>${activityTimeline(progress.activities || [])}` : ''}</article>`;

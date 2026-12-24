@@ -18,6 +18,8 @@ try {
   await call('principal_create',{id:'lead',name:'Lead',kind:'agent'});
   await call('agent_bind',{principal:'lead',agent:'lead',working_directory:home,policy:'manual'});
   const chat = await call('direct_create',{principal:'lead'});
+  await call('principal_create',{id:'reviewer',name:'Reviewer',kind:'agent'});
+  const other = await call('direct_create',{principal:'reviewer'});
   const message = await call('message_send',{conversation:chat.id,body:'实现任务面板 <script>不可执行</script>',request_key:'source'});
   await run(['schedule','start',chat.id,'--message',message.message.id]);
   const task = await call('task_request',{assignee:'lead',conversation:chat.id,input:'检查事件重连并补充验证',request_key:'task',source_message:message.message.id});
@@ -83,6 +85,75 @@ try {
   await run(['schedule','run']);
   await click('#task-refresh');
   await wait('document.querySelector(".task-report").textContent.includes("已汇报")');
+
+  await evaluate(`
+    window.workHistory = {id:'work:${task.id}', work_id:'${task.id}', principal:'lead', conversation:'${chat.id}',
+      discussion:'round', state:'interrupted', reason:'coordinator lease expired', through_seq:6, version:2};
+    window.snapshot = {online:true, discussions:[{id:'round',conversation:'${chat.id}',state:'active'}],
+      tasks:[workHistory], work_outcomes:{[workHistory.id]:'outcome_unknown'}};
+    window.resetUnknown = () => {
+      snapshot.work_outcomes[workHistory.id]='outcome_unknown';
+      window.taskFixture={...${JSON.stringify(savedTask)},state:'outcome_unknown',execution_status:'outcome_unknown',
+        resolution:null,requester_notification:'handled',report:{state:'published'},publication:'published'};
+    };
+    resetUnknown();
+    api=async (path, data) => {
+      if (path.startsWith('activity')) return {runs:[],scheduler:structuredClone(snapshot)};
+      if (path==='read' && data.name==='task_list') return [taskFixture];
+      if (path==='read' && data.name==='task_get' && data.args.task_id===taskFixture.id) return taskFixture;
+      if (path==='tool' && data.name==='task_resolve') {
+        snapshot.work_outcomes[workHistory.id]=data.args.outcome;
+        taskFixture={...taskFixture,execution_status:data.args.outcome,resolution:data.args};
+        return taskFixture;
+      }
+      return actualTaskApi(path,data);
+    };
+  `);
+  for (const [outcome,label] of [['succeeded','已核对成功'],['failed','已核对失败']]) {
+    await evaluate('resetUnknown(); activity()');
+    assert.match(await evaluate('$("#reply-detail").textContent'), /结果待核对/);
+    assert.match(await evaluate('$(".presence-state").textContent'), /结果待核对/);
+    assert.equal(await evaluate('$("#review-work").classList.contains("hidden")'),false);
+    await click('#review-work');
+    await wait('$("[data-task-action=resolve]") !== null');
+    assert.equal(await evaluate('$("[data-task-action=retry]") === null'),true);
+    await click('[data-task-action=resolve]');
+    await evaluate(`$(".task-action-form select").value='${outcome}'; $(".task-action-form textarea").value='检查了文件'; $(".task-action-form").requestSubmit()`);
+    await wait(`$(".work-state")?.textContent==='${label}' && $(".presence-state").textContent.includes('${label}')`);
+    assert.equal(await evaluate('$("#reply-status").classList.contains("problem")'),outcome==='failed');
+    assert.equal(await evaluate('Boolean($("[data-task-action=retry]"))'),outcome==='failed');
+    assert.match(await evaluate('$(".work-detail").textContent'), /检查了文件/);
+    await click('#task-back');
+    await evaluate('$("#task-filter").value="all"; $("#task-filter").dispatchEvent(new Event("change"))');
+    await wait(`$(".work-row .work-state")?.textContent==='${label}'`);
+    await evaluate('closeCommandPanel(); activity()');
+    await evaluate(`selectConversation('${other.id}')`);
+    assert.equal(await evaluate('$("#review-work").classList.contains("hidden")'),true);
+    assert.equal(await evaluate('$(".presence-state") === null'),true);
+    await evaluate(`selectConversation('${chat.id}')`);
+    assert.equal(await evaluate(`$("#reply-detail").textContent.includes('${label}')`),true);
+    assert.equal(await evaluate('$("#reply-status").classList.contains("problem")'),outcome==='failed');
+    assert.equal(await evaluate('state.scheduler.tasks[0].state'), 'interrupted');
+    await evaluate(`snapshot.tasks.unshift({...workHistory,id:'notice:new',work_notification:true,through_seq:7}); activity()`);
+    assert.match(await evaluate('$(".presence-state").textContent'), /回复已中断/);
+    await evaluate(`snapshot.tasks[0]={...workHistory,id:'new',work_id:null,state:'failed',through_seq:8}; activity()`);
+    assert.match(await evaluate('$(".presence-state").textContent'), /处理失败/);
+    assert.equal(await evaluate('$("#reply-status").classList.contains("problem")'),true);
+    await evaluate(`snapshot.tasks[0].state='responding'; snapshot.tasks.reverse(); activity()`);
+    assert.match(await evaluate('$(".presence-state").textContent'), /正在回复/);
+    await evaluate('snapshot.tasks.pop()');
+  }
+  await evaluate('resetUnknown(); activity()');
+  await click('#review-work');
+  await wait('$("[data-task-action=resolve]") !== null');
+  await evaluate(`snapshot.work_outcomes[workHistory.id]='succeeded';
+    taskFixture.execution_status='succeeded';
+    taskFixture.resolution={outcome:'succeeded',evidence:'从另一窗口核对'};`);
+  await click('#task-refresh');
+  await wait('$(".work-detail").textContent.includes("从另一窗口核对") && $(".presence-state").textContent.includes("已核对成功")');
+  assert.equal(await evaluate('$("#reply-status").classList.contains("problem")'),false);
+  assert.equal(await evaluate('$("#review-work").classList.contains("hidden")'),true);
+  await evaluate('api=actualTaskApi; activity()');
 
   await evaluate('state.page="observer"; state.viewer="lead"; setupReadOnly(); AgtTasks.open();');
   await wait('document.querySelector("#task-filter") !== null');
