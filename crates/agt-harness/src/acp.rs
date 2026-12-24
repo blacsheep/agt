@@ -231,7 +231,10 @@ impl Acp {
             crate::tools::descriptors(execution.tools),
             Duration::from_secs(harness.timeout_seconds),
         )?;
-        let mut turn = Turn::default();
+        let mut turn = Turn {
+            mounted_tools: execution.tools.iter().map(|t| t.name.clone()).collect(),
+            ..Default::default()
+        };
         let mut closable = false;
         let result = (|| -> Result<String> {
             let info = self.start(harness, event)?;
@@ -287,6 +290,7 @@ impl Acp {
             } else {
                 format!("{}\n\n{}", execution.instructions, execution.input)
             };
+            self.process().deadline = Instant::now() + Duration::from_secs(harness.timeout_seconds);
             let prompt = self.send_request(
                 "session/prompt",
                 json!({"sessionId":session,"prompt":[{"type":"text","text":text}]}),
@@ -389,29 +393,37 @@ impl Acp {
             }
         }
         let mut model_configured = false;
-        for (id, wanted) in [
-            ("model", harness.model.as_deref()),
-            ("reasoning_effort", harness.reasoning_effort.as_deref()),
+        for (logical, category, wanted) in [
+            ("model", "model", harness.model.as_deref()),
+            (
+                "reasoning_effort",
+                "thought_level",
+                harness.reasoning_effort.as_deref(),
+            ),
         ] {
             let Some(option) = turn
                 .options
                 .as_array()
-                .and_then(|o| o.iter().find(|o| o["id"] == id))
+                .and_then(|o| {
+                    o.iter()
+                        .find(|o| o["id"] == logical || o["category"] == category)
+                })
                 .cloned()
             else {
-                if id == "model" && turn.models["availableModels"].is_array() {
+                if logical == "model" && turn.models["availableModels"].is_array() {
                     continue;
                 }
                 // A setting the agent cannot apply is refused, not silently dropped.
                 if let Some(wanted) = wanted {
                     bail!(
-                        "{} offers no {id} option, so the harness's {id} {wanted:?} cannot be applied; remove it from the harness",
+                        "{} offers no {logical} option, so the harness's {logical} {wanted:?} cannot be applied; remove it from the harness",
                         self.launch.name
                     );
                 }
                 continue;
             };
-            if id == "model" {
+            let config_id = option["id"].as_str().unwrap_or(logical).to_owned();
+            if logical == "model" {
                 model_configured = true;
             }
             let choices = choices(&option["options"]);
@@ -423,7 +435,7 @@ impl Acp {
                     })
                     .with_context(|| {
                         format!(
-                            "{} does not offer {id} {wanted:?}; available: {}",
+                            "{} does not offer {logical} {wanted:?}; available: {}",
                             self.launch.name,
                             choices
                                 .iter()
@@ -436,7 +448,7 @@ impl Acp {
                 let session = turn.session.clone();
                 let response = self.call(
                     "session/set_config_option",
-                    json!({"sessionId":session,"configId":id,"value":value}),
+                    json!({"sessionId":session,"configId":config_id,"value":value}),
                     event,
                 )?;
                 if let Some(options) = response.get("configOptions") {
@@ -446,7 +458,10 @@ impl Acp {
             let current = turn
                 .options
                 .as_array()
-                .and_then(|o| o.iter().find(|o| o["id"] == id))
+                .and_then(|o| {
+                    o.iter()
+                        .find(|o| o["id"] == config_id.as_str() || o["category"] == category)
+                })
                 .and_then(|o| o["currentValue"].as_str())
                 .map(str::to_owned);
             if let Some(current) = current {
@@ -455,7 +470,7 @@ impl Acp {
                     .find(|(value, _)| *value == current)
                     .map(|(_, name)| name.clone())
                     .unwrap_or(current);
-                if id == "model" {
+                if logical == "model" {
                     event(Event::Model(&name))?;
                 } else {
                     event(Event::ReasoningEffort(&name))?;
@@ -605,7 +620,9 @@ impl Acp {
                             turn.tool_kinds.insert(id.to_owned(), raw_kind.to_owned());
                         }
                         // agt's own tools (framework_*) are reported by the bridge itself.
-                        if !title.contains("framework_") {
+                        if !is_agt_framework_tool(update, &turn.mounted_tools)
+                            && !title.contains("framework_")
+                        {
                             event(Event::ToolDetail { id, item: update })?;
                             event(Event::Activity {
                                 tool_name: (!title.is_empty()).then_some(title),
@@ -648,6 +665,12 @@ impl Acp {
                 .map(str::to_owned)
         };
         let (allow, reject) = (find("allow_once"), find("reject_once"));
+        // agt authorizes and fences its own mounted framework_* MCP tools on the engine thread.
+        if is_agt_framework_tool(&params["toolCall"], &turn.mounted_tools)
+            && let Some(allow_id) = allow.as_deref()
+        {
+            return self.answer(&frame["id"], Some(allow_id));
+        }
         if *sandbox == Sandbox::ReadOnly {
             let call_kind = params["toolCall"]["kind"].as_str().or_else(|| {
                 params["toolCall"]["toolCallId"]
@@ -765,6 +788,7 @@ impl Acp {
 #[derive(Default)]
 struct Turn {
     session: String,
+    mounted_tools: Vec<String>,
     options: Value,
     models: Value,
     modes: Value,
@@ -774,6 +798,42 @@ struct Turn {
     pending: Vec<Pending>,
     submitted: bool,
     terminal: bool,
+}
+
+/// Strictly detect whether an ACP tool_call refers to one of agt's own mounted
+/// `framework_*` MCP tools (never substring-matching arbitrary shell commands).
+fn is_agt_framework_tool(tool_call: &Value, mounted: &[String]) -> bool {
+    if mounted.is_empty() {
+        return false;
+    }
+    let has = |name: &str| mounted.iter().any(|m| m == name);
+    // Antigravity ACP wraps MCP calls in `call_mcp_tool` with ServerName + ToolName.
+    if tool_call["name"].as_str() == Some("call_mcp_tool") {
+        for container in [&tool_call["rawInput"], &tool_call["args"]] {
+            if container["ServerName"].as_str() == Some("agt")
+                && let Some(name) = container["ToolName"].as_str()
+                && has(name)
+            {
+                return true;
+            }
+        }
+    }
+    for field in [tool_call["name"].as_str(), tool_call["title"].as_str()]
+        .into_iter()
+        .flatten()
+    {
+        if has(field) {
+            return true;
+        }
+        for prefix in ["mcp__agt__", "agt/", "agt:", "MCP Tool "] {
+            if let Some(rest) = field.strip_prefix(prefix)
+                && has(rest)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// `(value, name)` pairs of a select option, flattening groups.
@@ -857,9 +917,10 @@ pub(crate) fn models(harness: &HarnessConfig) -> Result<Value> {
 }
 
 fn catalog_from_session(response: &Value) -> Vec<Value> {
-    let effort_opt = response["configOptions"]
-        .as_array()
-        .and_then(|o| o.iter().find(|o| o["id"] == "reasoning_effort"));
+    let effort_opt = response["configOptions"].as_array().and_then(|o| {
+        o.iter()
+            .find(|o| o["id"] == "reasoning_effort" || o["category"] == "thought_level")
+    });
     let efforts: Vec<Value> = effort_opt
         .map(|o| {
             choices(&o["options"])
@@ -870,10 +931,10 @@ fn catalog_from_session(response: &Value) -> Vec<Value> {
         .unwrap_or_default();
     let default_effort = effort_opt.and_then(|o| o["currentValue"].as_str());
 
-    if let Some(model_opt) = response["configOptions"]
-        .as_array()
-        .and_then(|o| o.iter().find(|o| o["id"] == "model"))
-    {
+    if let Some(model_opt) = response["configOptions"].as_array().and_then(|o| {
+        o.iter()
+            .find(|o| o["id"] == "model" || o["category"] == "model")
+    }) {
         let current = model_opt["currentValue"].as_str();
         return choices(&model_opt["options"])
             .into_iter()
@@ -939,5 +1000,60 @@ mod restore_tests {
         assert_eq!(Restore::of(&load), Restore::Load);
         let none = json!({"agentCapabilities":{"sessionCapabilities":{"resume":null}}});
         assert_eq!(Restore::of(&none), Restore::Unsupported);
+    }
+
+    #[test]
+    fn framework_tool_permission_matching_is_strict() {
+        let mounted = vec!["framework_resource_list".to_owned()];
+        let agy_call = json!({
+            "name": "call_mcp_tool",
+            "kind": "execute",
+            "title": "MCP Tool framework_resource_list",
+            "rawInput": {"ServerName": "agt", "ToolName": "framework_resource_list", "Arguments": {}}
+        });
+        assert!(is_agt_framework_tool(&agy_call, &mounted));
+
+        let other_server = json!({
+            "name": "call_mcp_tool",
+            "kind": "execute",
+            "title": "MCP Tool other_tool",
+            "rawInput": {"ServerName": "other", "ToolName": "framework_resource_list", "Arguments": {}}
+        });
+        assert!(!is_agt_framework_tool(&other_server, &mounted));
+
+        let bash_spoof = json!({
+            "name": "bash",
+            "kind": "execute",
+            "title": "bash: echo framework_resource_list"
+        });
+        assert!(!is_agt_framework_tool(&bash_spoof, &mounted));
+    }
+
+    #[test]
+    fn catalog_extracts_thought_level_category_efforts() {
+        let response = json!({
+            "configOptions": [
+                {
+                    "id": "model",
+                    "category": "model",
+                    "currentValue": "gemini-4-neon",
+                    "options": [{"value": "gemini-4-neon", "name": "Gemini Neon"}]
+                },
+                {
+                    "id": "thought_level",
+                    "category": "thought_level",
+                    "currentValue": "high",
+                    "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]
+                }
+            ]
+        });
+        let catalog = catalog_from_session(&response);
+        assert_eq!(catalog.len(), 1);
+        assert_eq!(catalog[0]["model"], "gemini-4-neon");
+        assert_eq!(catalog[0]["defaultReasoningEffort"], "high");
+        assert_eq!(
+            catalog[0]["supportedReasoningEfforts"],
+            json!([{"reasoningEffort":"low"},{"reasoningEffort":"high"}])
+        );
     }
 }
