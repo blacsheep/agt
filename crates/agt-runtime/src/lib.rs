@@ -18,6 +18,7 @@ mod run_inputs;
 mod string_enum;
 pub use harness_sessions::{
     ExecutionState as HarnessExecutionState, HarnessSession, HarnessSessions, SessionExecution,
+    SessionWorktree,
 };
 mod local_execution;
 pub use local_execution::LocalExecution;

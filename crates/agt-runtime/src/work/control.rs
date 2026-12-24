@@ -584,6 +584,9 @@ pub(super) fn view(home: &Path, store: &ScheduleStore, item: &WorkItem) -> Resul
 
     value["execution_policy"] =
         serde_json::to_value(super::execution_policy::get(&store.connection, &item.id)?)?;
+    if let Some(wt) = crate::HarnessSessions::open(home)?.worktree(&format!("work:{}", item.id))? {
+        value["worktree"] = serde_json::to_value(wt)?;
+    }
     value["report"] = super::reporting::status(&store.connection, &item.id)?;
     if item.state == WorkState::Queued {
         value["blocked_reason"] = json!(blocked(home, store, item, &item.request.assignee)?.or(

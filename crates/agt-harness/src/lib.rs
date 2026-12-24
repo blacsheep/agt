@@ -18,6 +18,7 @@ mod pi;
 mod process;
 mod resource;
 mod tools;
+pub mod worktree;
 pub use codex::Codex;
 pub use execution::{Event, Execution, Tool};
-pub use resource::{HarnessConfig, HarnessStore, Sandbox, StoredHarness};
+pub use resource::{HarnessConfig, HarnessStore, Sandbox, StoredHarness, WorkspaceMode};

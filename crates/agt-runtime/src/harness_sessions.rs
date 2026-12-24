@@ -1,10 +1,21 @@
 //! AGT-owned session metadata; the engine alone creates thread IDs.
-use agt_harness::{HarnessConfig, HarnessStore};
+use agt_harness::{HarnessConfig, HarnessStore, WorkspaceMode};
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionWorktree {
+    pub repo: String,
+    pub path: String,
+    pub branch: String,
+    #[serde(default)]
+    pub exists: bool,
+    #[serde(default)]
+    pub dirty: bool,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HarnessSession {
@@ -19,7 +30,20 @@ pub struct HarnessSession {
     pub session_id: Option<String>,
     pub busy: bool,
     pub execution: Option<SessionExecution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<SessionWorktree>,
 }
+pub(crate) const WORKTREE_SCHEMA: agt_storage::sqlite::Schema = agt_storage::sqlite::Schema {
+    module: "harness_worktrees",
+    version: 1,
+    ddl: "CREATE TABLE harness_worktrees(scope TEXT PRIMARY KEY REFERENCES harness_sessions(scope),repo TEXT NOT NULL,path TEXT NOT NULL,branch TEXT NOT NULL,created_at INTEGER NOT NULL);
+        CREATE TRIGGER worktree_created AFTER INSERT ON harness_worktrees BEGIN
+            INSERT INTO change_outbox(conversation,kind,at) VALUES((SELECT conversation FROM harness_sessions WHERE scope=NEW.scope),'harness',NEW.created_at);
+        END;
+        CREATE TRIGGER worktree_removed AFTER DELETE ON harness_worktrees BEGIN
+            INSERT INTO change_outbox(conversation,kind,at) VALUES((SELECT conversation FROM harness_sessions WHERE scope=OLD.scope),'harness',CAST(unixepoch('subsec')*1000 AS INTEGER));
+        END;",
+};
 pub(crate) const SCHEMA: agt_storage::sqlite::Schema = agt_storage::sqlite::Schema {
     module: "harness_sessions",
     version: 1,
@@ -118,6 +142,7 @@ impl HarnessSessions {
             |r| r.get(0),
         )?;
         let row = self.db.query_row("SELECT principal,conversation,agent,harness,config,title,thread,0 FROM harness_sessions WHERE scope=?1",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,Option<String>>(6)?,r.get::<_,bool>(7)?)))?;
+        let worktree = self.worktree(id)?;
         Ok(HarnessSession {
             id: id.into(),
             principal: row.0,
@@ -129,7 +154,82 @@ impl HarnessSessions {
             session_id: row.6,
             busy: owned || execution.as_ref().is_some_and(|e| e.state.blocks()),
             execution,
+            worktree,
         })
+    }
+    pub(crate) fn worktree(&self, id: &str) -> Result<Option<SessionWorktree>> {
+        let row: Option<(String, String, String)> = self
+            .db
+            .query_row(
+                "SELECT repo,path,branch FROM harness_worktrees WHERE scope=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        Ok(row.map(|(repo, path, branch)| {
+            let st = agt_harness::worktree::status(Path::new(&path));
+            SessionWorktree {
+                repo,
+                path,
+                branch,
+                exists: st.exists,
+                dirty: st.dirty,
+            }
+        }))
+    }
+    /// Ensure a session configured with `workspace: worktree` owns an isolated Git worktree.
+    pub(crate) fn ensure_worktree(
+        &self,
+        session: &HarnessSession,
+    ) -> Result<Option<SessionWorktree>> {
+        if session.config.workspace != WorkspaceMode::Worktree {
+            return Ok(None);
+        }
+        let repo = session
+            .worktree
+            .as_ref()
+            .map(|w| PathBuf::from(&w.repo))
+            .unwrap_or_else(|| session.config.working_directory.clone());
+        let wt = agt_harness::worktree::ensure(&self.home, &repo, &session.id)?;
+        self.db.execute(
+            "INSERT INTO harness_worktrees(scope,repo,path,branch,created_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(scope) DO UPDATE SET repo=excluded.repo,path=excluded.path,branch=excluded.branch",
+            params![
+                session.id,
+                wt.repo.to_string_lossy().to_string(),
+                wt.path.to_string_lossy().to_string(),
+                wt.branch,
+                crate::schedule_store::now_ms(),
+            ],
+        )?;
+        self.worktree(&session.id)
+    }
+    /// Build the config passed to the engine process (redirects `working_directory` into the worktree).
+    pub(crate) fn effective_config(&self, session: &HarnessSession) -> HarnessConfig {
+        let mut config = session.config.clone();
+        if let Some(wt) = &session.worktree {
+            config.working_directory = PathBuf::from(&wt.path);
+        }
+        config
+    }
+    /// Remove a clean session worktree directory while preserving its branch and commits.
+    pub fn cleanup_worktree(&self, id: &str) -> Result<HarnessSession> {
+        let lease = self.execution_lock(id)?;
+        let result: Result<()> = (|| {
+            let session = self.get(id)?;
+            let Some(wt) = &session.worktree else {
+                bail!("session has no managed worktree");
+            };
+            agt_harness::worktree::remove_if_clean(Path::new(&wt.repo), Path::new(&wt.path))?;
+            lease.fenced(|| {
+                self.db
+                    .execute("DELETE FROM harness_worktrees WHERE scope=?1", [id])?;
+                Ok(())
+            })?;
+            Ok(())
+        })();
+        result?;
+        lease.finish(ExecutionState::Succeeded, None)?;
+        self.get(id)
     }
     /// Pin inherited defaults once the engine reports them, without replacing explicit selections.
     pub(crate) fn resolve_default(
@@ -172,7 +272,8 @@ impl HarnessSessions {
         let lease = self.execution_lock(id)?;
         let result = (|| {
             let mut session = self.get(id)?;
-            let catalog = agt_harness::models(&session.config)?;
+            let effective = self.effective_config(&session);
+            let catalog = agt_harness::models(&effective)?;
             let selected = catalog["data"]
                 .as_array()
                 .context("missing models")?
@@ -221,7 +322,8 @@ impl HarnessSessions {
             let session = self.get(id)?;
             // No engine thread exists before first execution; apply the saved title on creation.
             if let Some(thread) = &session.session_id {
-                agt_harness::rename(&session.config, thread, title)?;
+                let effective = self.effective_config(&session);
+                agt_harness::rename(&effective, thread, title)?;
             }
             lease.fenced(|| {
                 self.db.execute(
@@ -261,9 +363,13 @@ impl HarnessSessions {
         }
         let execution_lock = self.execution_lock(id)?;
         let session = self.get(id)?;
-        let thread = session.session_id.context("session has not started yet")?;
+        let thread = session
+            .session_id
+            .clone()
+            .context("session has not started yet")?;
+        let effective = self.effective_config(&session);
         // Keep submitted compactions fenced unless the engine explicitly rejects them.
-        agt_harness::compact(&session.config, &thread, &mut |event| {
+        agt_harness::compact(&effective, &thread, &mut |event| {
             execution_lock.check()?;
             if !matches!(event, agt_harness::Event::Settled(_))
                 && (token.is_canceled() || self.canceled(id)?)
@@ -281,5 +387,135 @@ impl HarnessSessions {
         })?;
         execution_lock.finish(ExecutionState::Succeeded, None)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn init_repo(dir: &Path) {
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .arg("init")
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["config", "user.email", "t@example.com"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["config", "user.name", "Tester"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        std::fs::write(dir.join("README.md"), "root\n").unwrap();
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["add", "README.md"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["commit", "-m", "init"])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+
+    #[test]
+    fn worktree_sessions_isolate_directories_and_guard_cleanup() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        init_repo(repo.path());
+        let exe = home.path().join("fake-engine");
+        std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+
+        let agent = agt_agent::AgentConfig {
+            name: agt_core::AgentId::new("dev"),
+            description: String::new(),
+            model: None,
+            harness: Some(agt_core::QualifiedRef::new(
+                agt_core::CategoryName::default(),
+                agt_core::HarnessId::new("dev"),
+            )),
+            prompt: agt_core::QualifiedRef::new(
+                agt_core::CategoryName::default(),
+                agt_core::PromptId::new("default"),
+            ),
+            skills: Vec::new(),
+            mcps: Vec::new(),
+            builtin_tools: Vec::new(),
+        };
+        let harness = HarnessConfig {
+            engine: agt_harness::CODEX.into(),
+            executable: exe,
+            working_directory: repo.path().into(),
+            model: None,
+            description: String::new(),
+            reasoning_effort: None,
+            sandbox: agt_harness::Sandbox::WorkspaceWrite,
+            timeout_seconds: 60,
+            args: Vec::new(),
+            auth_method: None,
+            inherit_mcp_servers: true,
+            workspace: WorkspaceMode::Worktree,
+        };
+        let sessions = HarnessSessions::open(home.path()).unwrap();
+        let s1 = sessions
+            .ensure(
+                ("p1", "c1", "default/dev", 0),
+                &agent,
+                &harness,
+                Some("work:one"),
+            )
+            .unwrap();
+        let s2 = sessions
+            .ensure(
+                ("p2", "c1", "default/dev", 0),
+                &agent,
+                &harness,
+                Some("work:two"),
+            )
+            .unwrap();
+
+        let wt1 = sessions.ensure_worktree(&s1).unwrap().unwrap();
+        let wt2 = sessions.ensure_worktree(&s2).unwrap().unwrap();
+        assert_ne!(wt1.path, wt2.path);
+        assert_ne!(wt1.branch, wt2.branch);
+
+        let loaded = sessions.get(&s1.id).unwrap();
+        assert_eq!(loaded.config.working_directory, repo.path());
+        let effective = sessions.effective_config(&loaded);
+        assert_eq!(effective.working_directory, PathBuf::from(&wt1.path));
+
+        std::fs::write(Path::new(&wt1.path).join("wip.txt"), "dirty").unwrap();
+        assert!(sessions.get(&s1.id).unwrap().worktree.unwrap().dirty);
+        assert!(sessions.cleanup_worktree(&s1.id).is_err());
+
+        let cleaned = sessions.cleanup_worktree(&s2.id).unwrap();
+        assert!(cleaned.worktree.is_none());
+        assert!(!Path::new(&wt2.path).exists());
     }
 }

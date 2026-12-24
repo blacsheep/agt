@@ -20,6 +20,18 @@ impl Sandbox {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceMode {
+    #[default]
+    Shared,
+    Worktree,
+}
+impl WorkspaceMode {
+    fn is_shared(&self) -> bool {
+        *self == Self::Shared
+    }
+}
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct HarnessConfig {
@@ -45,6 +57,9 @@ pub struct HarnessConfig {
     /// files, so it offers only agt's tools and starts no extra server processes.
     #[serde(default = "inherit", skip_serializing_if = "is_inherited")]
     pub inherit_mcp_servers: bool,
+    /// How execution sessions share or isolate `working_directory`.
+    #[serde(default, skip_serializing_if = "WorkspaceMode::is_shared")]
+    pub workspace: WorkspaceMode,
 }
 fn default_timeout() -> u64 {
     1800

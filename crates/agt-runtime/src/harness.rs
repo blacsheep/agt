@@ -50,8 +50,15 @@ pub(crate) fn execute(
         .execution_lock(&prepared.scope)
         .map_err(error)?;
     // Read configuration after acquiring the same lock used by session controls.
-    let session = prepared.sessions.get(&prepared.scope).map_err(error)?;
-    let (thread, input) = prepared.input(home, record, store, task, &session)?;
+    let mut session = prepared.sessions.get(&prepared.scope).map_err(error)?;
+    let (thread, input, effective_config) = prepared.input(home, record, store, task, &session)?;
+    if effective_config.workspace == agt_harness::WorkspaceMode::Worktree {
+        session.worktree = prepared.sessions.worktree(&prepared.scope).map_err(error)?;
+    }
+    let worktree_info = session
+        .worktree
+        .as_ref()
+        .map(|w| json!({"repo":w.repo,"path":w.path,"branch":w.branch}));
     let run = HarnessRun {
         home,
         token,
@@ -68,14 +75,16 @@ pub(crate) fn execute(
     let mut invocation = crate::CallRecord::new(
         record,
         None,
-        json!({"engine":run.session.config.engine,"request_attempts":1}),
+        json!({"engine":effective_config.engine,"request_attempts":1}),
     );
     invocation.kind = "harness".into();
     let mut invocation = store.start_call(invocation)?;
     let audit_record = record.clone();
-    record.execution = Some(
-        json!({"engine":run.session.config.engine,"harness":prepared.reference,"session_record":prepared.scope,"timeout_seconds":run.session.config.timeout_seconds}),
-    );
+    let mut execution = json!({"engine":effective_config.engine,"harness":prepared.reference,"session_record":prepared.scope,"timeout_seconds":effective_config.timeout_seconds});
+    if let Some(wt) = worktree_info {
+        execution["worktree"] = wt;
+    }
+    record.execution = Some(execution);
     let check = || run.check();
     let mut bridge = tools::ToolBridge {
         home,
@@ -98,7 +107,7 @@ pub(crate) fn execute(
         wake: approval::Wake::open(home),
     };
     let mut event = |event: Event<'_>| run.event(record, store, event);
-    let mut client = match agt_harness::connect(&run.session.config, &mut event) {
+    let mut client = match agt_harness::connect(&effective_config, &mut event) {
         Ok(client) => client,
         Err(e) => {
             record
@@ -118,7 +127,7 @@ pub(crate) fn execute(
         }
     };
     let result = client.execute(
-        &run.session.config,
+        &effective_config,
         Execution {
             input: &run.input,
             instructions: &prepared.instructions,

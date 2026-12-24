@@ -70,6 +70,10 @@ pub(crate) enum SessionCommand {
     Compact {
         id: String,
     },
+    /// Remove a clean managed Git worktree (keeps its branch and commits)
+    CleanupWorktree {
+        id: String,
+    },
 }
 pub(crate) fn dispatch(
     command: HarnessCommand,
@@ -125,6 +129,9 @@ pub(crate) fn dispatch(
                 SessionCommand::Compact { id } => {
                     store.compact(&id, &crate::signals::cancellation())?;
                     emit(&serde_json::json!({"status":"completed"}), output)
+                }
+                SessionCommand::CleanupWorktree { id } => {
+                    emit(&store.cleanup_worktree(&id)?, output)
                 }
             }
         }

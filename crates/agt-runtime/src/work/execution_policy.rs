@@ -1,31 +1,16 @@
-//! Model-declared scheduling intent; conflicts are enforced inside the admission transaction.
+//! Model-declared scheduling intent; same-identity concurrency is enforced inside admission.
+//! Filesystem/branch isolation is handled by Harness `workspace: worktree` instead of resource keys.
 use crate::ScheduledTask;
 use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub(crate) struct Policy {
     pub parallel: bool,
-    pub exclusive_resources: Vec<String>,
 }
 impl Policy {
     pub fn validate(&mut self) -> Result<()> {
-        if self.exclusive_resources.len() > 32 {
-            bail!("at most 32 exclusive resources");
-        }
-        for key in &self.exclusive_resources {
-            if key.is_empty()
-                || key.len() > 128
-                || !key
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "_:/.-".contains(c))
-            {
-                bail!("resource keys must be 1..128 ASCII letters/digits or _:/.-");
-            }
-        }
-        self.exclusive_resources.sort();
-        self.exclusive_resources.dedup();
         Ok(())
     }
 }
@@ -53,7 +38,8 @@ pub(crate) fn create(db: &Connection, id: &str, policy: &Policy) -> Result<()> {
         [id],
         |r| r.get(0),
     )?;
-    if original != raw {
+    let original: Policy = serde_json::from_str(&original)?;
+    if original != *policy {
         bail!("request key reused with different execution policy");
     }
     Ok(())
@@ -82,7 +68,9 @@ pub(crate) fn blocker(
     enabled: bool,
 ) -> Result<Option<&'static str>> {
     let candidate = task_policy(db, task)?;
-    let mut stmt=db.prepare("SELECT record FROM tasks WHERE id!=?1 AND state IN ('evaluating','ready_to_reply','responding')")?;
+    let mut stmt = db.prepare(
+        "SELECT record FROM tasks WHERE id!=?1 AND state IN ('evaluating','ready_to_reply','responding')",
+    )?;
     let rows = stmt.query_map([&task.id], |r| r.get::<_, String>(0))?;
     for raw in rows {
         let active: ScheduledTask = serde_json::from_str(&raw?)?;
@@ -90,26 +78,6 @@ pub(crate) fn blocker(
         if active.principal == task.principal && !(enabled && candidate.parallel && other.parallel)
         {
             return Ok(Some("identity_busy"));
-        }
-        if candidate
-            .exclusive_resources
-            .iter()
-            .any(|k| other.exclusive_resources.contains(k))
-        {
-            return Ok(Some("resource_busy"));
-        }
-    }
-    // Unknown external effects retain their declared resources until human reconciliation.
-    let mut uncertain=db.prepare("SELECT w.record FROM work_items w JOIN work_execution_policy p ON p.work_id=w.id WHERE json_extract(w.record,'$.state')='outcome_unknown' AND json_extract(w.record,'$.resolution') IS NULL")?;
-    for raw in uncertain.query_map([], |r| r.get::<_, String>(0))? {
-        let item: super::WorkItem = serde_json::from_str(&raw?)?;
-        let policy = get(db, &item.id)?;
-        if candidate
-            .exclusive_resources
-            .iter()
-            .any(|k| policy.exclusive_resources.contains(k))
-        {
-            return Ok(Some("resource_outcome_unknown"));
         }
     }
     Ok(None)
