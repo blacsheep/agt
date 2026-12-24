@@ -220,7 +220,7 @@ export default defineConfig({
   base: '/agt/',
   cleanUrls: true,
   lastUpdated: true,
-  srcExclude: ['README.md'],
+  srcExclude: ['README.md', 'proposals/**', 'history/**'],
   head: [
     ['link', { rel: 'icon', href: '/agt/favicon.svg', type: 'image/svg+xml' }],
     ['meta', { name: 'theme-color', content: '#3c8772' }],
