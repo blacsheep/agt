@@ -726,6 +726,22 @@ where
 }
 
 fn run_cli(cli: Cli) -> Result<()> {
+    if let Command::Harness(harness::HarnessCommand::McpBridge { url }) = cli.command {
+        let token = std::env::var(agt_harness::STDIO_BRIDGE_TOKEN_ENV)
+            .with_context(|| format!("missing {}", agt_harness::STDIO_BRIDGE_TOKEN_ENV))?;
+        return agt_harness::run_stdio_bridge(&url, &token);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let prefix = if std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| arg == "--agt-cli")
+        {
+            vec!["--agt-cli".into()]
+        } else {
+            Vec::new()
+        };
+        agt_harness::register_stdio_bridge(exe, prefix);
+    }
     let notice = UpdateNotice::start(&cli);
     let result = run_command(cli);
     notice.finish();

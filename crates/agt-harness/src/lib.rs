@@ -7,12 +7,14 @@ mod engine;
 mod execution;
 pub use approval::{ApprovalHandler, ApprovalRequest, DeliveryProgress};
 pub use engine::{
-    ACP, CLAUDE_CODE, CODEX, DEEPSEEK_HARNESS, ENGINES, Engine, capabilities, compact, connect,
-    inspect, models, rename, test,
+    ACP, ANTIGRAVITY, CLAUDE_CODE, CODEX, DEEPSEEK_HARNESS, ENGINES, Engine, OPENCODE, PI,
+    capabilities, compact, connect, inspect, models, rename, test,
 };
 mod diagnostics;
 pub use diagnostics::{Failure, FailureCode, ProcessDiagnostics};
 mod mcp_http;
+pub use mcp_http::{STDIO_BRIDGE_TOKEN_ENV, register_stdio_bridge, run_stdio_bridge};
+mod pi;
 mod process;
 mod resource;
 mod tools;
