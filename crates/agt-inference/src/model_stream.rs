@@ -16,11 +16,31 @@ pub fn read(
     read_with(input, crate::protocol::decoder(responses), stall, progress)
 }
 
+/// The raw event stream may be many times larger than the message it carries: every
+/// small delta comes wrapped in its own event, and some protocols repeat the whole
+/// response object. This only stops a runaway stream.
+const STREAM_LIMIT: u64 = 64 * 1024 * 1024;
+/// The assembled message, which is what the run keeps.
+pub(crate) const MESSAGE_LIMIT: usize = 4 * 1024 * 1024;
+
 /// Read server-sent events and let the protocol's decoder assemble the message.
 /// `stall` bounds the silence between output deltas. Reasoning may be silent for
 /// minutes, but once text or a tool call is streaming, heartbeats or empty events
 /// alone must not keep a dead stream open.
 pub(crate) fn read_with(
+    input: impl Read,
+    decoder: Box<dyn crate::protocol::StreamDecoder>,
+    stall: Duration,
+    progress: &mut dyn FnMut(ModelEvent<'_>) -> Result<()>,
+) -> Result<Value> {
+    let message = read_events(input, decoder, stall, progress)?;
+    if serde_json::to_vec(&message).map_or(0, |bytes| bytes.len()) > MESSAGE_LIMIT {
+        return Err(RuntimeError::Model("model message exceeds 4 MiB".into()));
+    }
+    Ok(message)
+}
+
+fn read_events(
     input: impl Read,
     mut decoder: Box<dyn crate::protocol::StreamDecoder>,
     stall: Duration,
@@ -35,8 +55,7 @@ pub(crate) fn read_with(
         }
         progress(event)
     };
-    const LIMIT: u64 = 4 * 1024 * 1024;
-    let mut reader = BufReader::new(input.take(LIMIT + 1));
+    let mut reader = BufReader::new(input.take(STREAM_LIMIT + 1));
     let mut line = String::new();
     let mut data = String::new();
     let mut total = 0;
@@ -46,8 +65,10 @@ pub(crate) fn read_with(
             RuntimeError::ModelTransient(crate::Reason::because("cannot read HTTP response", e))
         })?;
         total += n as u64;
-        if total > LIMIT {
-            return Err(RuntimeError::Model("response exceeds 4 MiB".into()));
+        if total > STREAM_LIMIT {
+            return Err(RuntimeError::Model(
+                "model event stream exceeds 64 MiB".into(),
+            ));
         }
         if n == 0 {
             // A last event may end at EOF without its blank line.
@@ -125,6 +146,38 @@ mod tests {
             Ok(1)
         }
     }
+    #[test]
+    fn many_small_tool_deltas_may_exceed_the_message_limit_on_the_wire() {
+        // Dozens of parallel tool calls stream their arguments a few bytes at a time;
+        // the wrapping makes the stream far larger than the message it assembles.
+        let mut input = String::new();
+        for call in 0..30 {
+            input += &frame(
+                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":call,"id":format!("call-{call}"),"function":{"name":"agent_create","arguments":""}}]}}]}),
+            );
+            for _ in 0..1800 {
+                input += &frame(
+                    json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":call,"function":{"arguments":"ab"}}]}}]}),
+                );
+            }
+        }
+        input += &frame(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}));
+        input += "data: [DONE]\n\n";
+        assert!(input.len() > MESSAGE_LIMIT, "{}", input.len());
+        let message = read(input.as_bytes(), false, SECS_60, &mut |_| Ok(())).unwrap();
+        assert_eq!(message["tool_calls"].as_array().unwrap().len(), 30);
+    }
+
+    #[test]
+    fn an_assembled_message_over_the_limit_is_refused() {
+        let text = "x".repeat(MESSAGE_LIMIT + 1);
+        let input =
+            frame(json!({"choices":[{"index":0,"delta":{"content":text},"finish_reason":"stop"}]}))
+                + "data: [DONE]\n\n";
+        let error = read(input.as_bytes(), false, SECS_60, &mut |_| Ok(())).unwrap_err();
+        assert!(error.to_string().contains("exceeds 4 MiB"), "{error}");
+    }
+
     #[test]
     fn split_utf8_tools_usage_and_private_reasoning() {
         let mut input = ": heartbeat\n\ndata: {\ndata: \"choices\": []}\n\n".to_owned();
