@@ -37,7 +37,7 @@ window.createInteractionGraph = (onSelect) => {
     const neighborhood = new Set([focus]);
     edges.forEach(e => { if (e.from === focus || e.to === focus) { neighborhood.add(e.from); neighborhood.add(e.to); } });
     const now = Date.now();
-    svg.innerHTML = `<defs><linearGradient id="ix-ring-gradient" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b5ff0"/><stop offset=".5" stop-color="#8a4fe0"/><stop offset="1" stop-color="#22b8cf"/></linearGradient><marker id="ix-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#7d96b8"/></marker></defs><g class="ix-world">
+    svg.innerHTML = `<defs><linearGradient id="ix-ring-gradient" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#18181b"/><stop offset=".5" stop-color="#71717a"/><stop offset="1" stop-color="#d4d4d8"/></linearGradient><marker id="ix-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#71717a"/></marker></defs><g class="ix-world">
       ${edges.map((e,i) => {
         const a = positions.get(e.from), b = positions.get(e.to), dx = b.x-a.x, dy = b.y-a.y, length = Math.hypot(dx,dy) || 1;
         const x1=a.x+dx/length*36, y1=a.y+dy/length*36, x2=b.x-dx/length*40, y2=b.y-dy/length*40;
