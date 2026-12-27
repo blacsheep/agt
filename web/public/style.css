@@ -6252,3 +6252,59 @@ dialog.agent-sheet::backdrop {
     right: -4px;
   }
 }
+
+/* ix-structured-declutter */
+.ix-hull rect {
+  fill: color-mix(in srgb, var(--surface) 42%, transparent);
+  stroke: var(--border-strong);
+  stroke-width: 1.25;
+  stroke-dasharray: 5 6;
+  opacity: .55;
+}
+.ix-hull.secondary rect {
+  fill: color-mix(in srgb, #e11d48 4%, transparent);
+  stroke: color-mix(in srgb, #e11d48 35%, var(--border-strong));
+}
+.ix-hull text {
+  fill: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  pointer-events: none;
+}
+.ix-edge-line {
+  stroke-width: 1.25;
+  opacity: .34;
+  transition: opacity .15s ease, stroke-width .15s ease;
+}
+.ix-edge.membership .ix-edge-line {
+  opacity: .16;
+  stroke-dasharray: 3 6;
+}
+.ix-edge.focused-edge .ix-edge-line,
+.ix-edge:hover .ix-edge-line,
+.ix-edge:focus-visible .ix-edge-line,
+.ix-edge.chosen .ix-edge-line,
+.ix-edge.fresh .ix-edge-line {
+  opacity: .95;
+  stroke-width: 2;
+}
+.ix-edge-count {
+  opacity: 0;
+  transition: opacity .15s ease;
+}
+.ix-edge.focused-edge .ix-edge-count,
+.ix-edge:hover .ix-edge-count,
+.ix-edge:focus-visible .ix-edge-count,
+.ix-edge.chosen .ix-edge-count,
+.ix-edge.fresh .ix-edge-count {
+  opacity: 1;
+}
+.ix-node-caption {
+  opacity: .62;
+}
+.ix-node:hover .ix-node-caption,
+.ix-node.focused .ix-node-caption,
+.ix-node.running .ix-node-caption {
+  opacity: 1;
+}

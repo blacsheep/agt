@@ -149,7 +149,8 @@ try {
   `);
   assert.equal(await evaluate('document.querySelectorAll(".ix-node.group").length'),1);
   assert.equal(await evaluate('document.querySelectorAll(".ix-node").length'),5);
-  assert.equal(await evaluate('document.querySelectorAll(".ix-edge.membership").length'),4);
+  // Redundant dashed membership edges are hidden when a message edge already connects the pair (lead, reviewer).
+  assert.equal(await evaluate('document.querySelectorAll(".ix-edge.membership").length'),2);
   assert.equal(await evaluate('document.querySelectorAll(".ix-node.running").length'),1);
   assert.equal(await evaluate('document.querySelectorAll(".ix-packet").length'),0);
   await evaluate('graphNewMessage=true; AgtInteractions.refresh();');
