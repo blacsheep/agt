@@ -68,6 +68,8 @@ pub fn verify_repo(repo: &Path) -> Result<PathBuf> {
     git(Path::new(&root), &["rev-parse", "--verify", "HEAD"]).context(
         "workspace mode 'worktree' requires at least one commit (HEAD) in the Git repository",
     )?;
+    #[cfg(windows)]
+    let root = root.replace('/', "\\");
     Ok(PathBuf::from(root))
 }
 
@@ -302,24 +304,28 @@ mod tests {
         init_repo(repo.path());
         std::fs::write(repo.path().join(".env.local"), "TOKEN=demo\n").unwrap();
 
-        let bad = ensure_with_setup(
-            home.path(),
-            repo.path(),
-            "setup-bad",
-            Some("echo boom >&2; exit 2"),
+        #[cfg(windows)]
+        let (bad_cmd, ok_cmd, second_cmd) = (
+            "echo boom 1>&2 & exit /b 2",
+            r#"copy /Y "%AGT_WORKTREE_REPO%\.env.local" .env.local >nul && (echo %AGT_WORKTREE_BRANCH%)> .branch && (echo 1)>> .runs"#,
+            "(echo 2)>> .runs",
         );
+        #[cfg(not(windows))]
+        let (bad_cmd, ok_cmd, second_cmd) = (
+            "echo boom >&2; exit 2",
+            r#"cp "$AGT_WORKTREE_REPO/.env.local" .env.local && printf '%s\n' "$AGT_WORKTREE_BRANCH" > .branch && echo 1 >> .runs"#,
+            "echo 2 >> .runs",
+        );
+
+        let bad = ensure_with_setup(home.path(), repo.path(), "setup-bad", Some(bad_cmd));
         assert!(bad.unwrap_err().to_string().contains("boom"));
         assert!(!home.path().join("worktrees/setupbad").exists());
 
-        let wt = ensure_with_setup(
-            home.path(),
-            repo.path(),
-            "setup-ok",
-            Some(r#"cp "$AGT_WORKTREE_REPO/.env.local" .env.local && printf '%s\n' "$AGT_WORKTREE_BRANCH" > .branch && echo 1 >> .runs"#),
-        )
-        .unwrap();
+        let wt = ensure_with_setup(home.path(), repo.path(), "setup-ok", Some(ok_cmd)).unwrap();
         assert_eq!(
-            std::fs::read_to_string(wt.path.join(".env.local")).unwrap(),
+            std::fs::read_to_string(wt.path.join(".env.local"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "TOKEN=demo\n"
         );
         assert_eq!(
@@ -329,13 +335,7 @@ mod tests {
             wt.branch
         );
         // Re-ensuring an existing worktree must not run setup a second time.
-        let _ = ensure_with_setup(
-            home.path(),
-            repo.path(),
-            "setup-ok",
-            Some("echo 2 >> .runs"),
-        )
-        .unwrap();
+        let _ = ensure_with_setup(home.path(), repo.path(), "setup-ok", Some(second_cmd)).unwrap();
         assert_eq!(
             std::fs::read_to_string(wt.path.join(".runs"))
                 .unwrap()

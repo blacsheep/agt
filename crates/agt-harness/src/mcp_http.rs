@@ -191,6 +191,7 @@ impl Server {
             if !authorized {
                 respond(&mut writer, 401, None)?;
                 if close {
+                    let _ = writer.shutdown(std::net::Shutdown::Write);
                     return Ok(());
                 }
                 continue;
@@ -225,6 +226,7 @@ impl Server {
                 _ => respond(&mut writer, 405, None)?,
             }
             if close {
+                let _ = writer.shutdown(std::net::Shutdown::Write);
                 return Ok(());
             }
         }
@@ -413,11 +415,30 @@ mod tests {
             text.len()
         )
         .unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        let status = response[9..12].parse().unwrap();
-        let body = response.split("\r\n\r\n").nth(1).unwrap_or("").to_owned();
-        (status, body)
+        stream.flush().unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).unwrap();
+        let status = status_line[9..12].parse().unwrap();
+        let mut content_length = 0usize;
+        loop {
+            let mut header = String::new();
+            reader.read_line(&mut header).unwrap();
+            let trimmed = header.trim_end();
+            if trimmed.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = trimmed.split_once(':')
+                && name.trim().eq_ignore_ascii_case("content-length")
+            {
+                content_length = value.trim().parse().unwrap_or(0);
+            }
+        }
+        let mut body_bytes = vec![0u8; content_length];
+        if content_length > 0 {
+            reader.read_exact(&mut body_bytes).unwrap();
+        }
+        (status, String::from_utf8(body_bytes).unwrap())
     }
 
     #[test]
