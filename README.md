@@ -21,7 +21,7 @@ agt is a multi-agent orchestration framework that runs on your own machine. You 
 
 Tell it what you want done, and it writes the role prompts, creates the agents, has a coding agent build any tool that is missing, puts everyone in a group chat and runs the work. You watch, step in when you want to, and approve what needs approving.
 
-![Sped-up recording: one message to the lead, a three-person research team created, two rounds of debate and a conclusion, with no one stepping in](docs/public/showcase/research-run.webp)
+https://github.com/user-attachments/assets/d14a9520-259a-417d-a8b9-58e91e0c7bad
 
 ## What is different about it
 
@@ -33,7 +33,9 @@ In most multi-agent frameworks you define the agents, their tools and how they c
 
 **Isolation is enforced by tools.** An agent can only do what its attached tools allow, and a new agent does not inherit the tools of the agent that created it. In the murder mystery below, each player's tool can only ever return that player's own clue. No prompt has to ask anyone not to look.
 
-**Existing coding agents join the team.** An agent can run on [Codex](https://github.com/openai/codex), [Claude Code](https://claude.com/claude-code), [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`) or another ACP agent instead of the built-in model loop. It keeps its own tools and sandbox, and works with the rest of the team through agt's messaging, tasks and memory. The lead can hand one a spec, get back a tested MCP server, and attach that server to the agents that need it.
+**Existing coding agents join the team.** An agent can run on [Codex](https://github.com/openai/codex), [Claude Code](https://claude.com/claude-code), [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`), [OpenCode](https://github.com/anomalyco/opencode), [Antigravity](https://antigravity.google) (`agy`), [Pi](https://github.com/earendil-works/pi) (`pi`) or another ACP agent instead of the built-in model loop. It keeps its own tools and sandbox, and works with the rest of the team through agt's messaging, tasks and memory. The lead can hand one a spec, get back a tested MCP server, and attach that server to the agents that need it.
+
+**Parallel work via Git worktrees.** External coding agents can run in `workspace: worktree` mode, giving each session its own isolated Git branch (with an optional `worktree_setup` hook and cleanup control). Multiple agents can develop in the same repository at once without stepping on each other's files.
 
 **Work survives restarts.** Conversations, runs, tasks and approvals are stored in SQLite. Pending work picks up where it stopped, and work whose outcome is unclear is flagged for you instead of being run twice.
 
@@ -41,17 +43,17 @@ In most multi-agent frameworks you define the agents, their tools and how they c
 
 ## See it work
 
-A complete project and two real runs, each started by a single message to the lead. The [examples page](docs/guide/examples.md) walks through all three.
+Two real runs, each started by a single message to the lead. The [examples page](docs/guide/examples.md) walks through them in detail.
 
-**[AI Werewolf](https://github.com/blacsheep/werewolf-game), a full project on agt.** Twelve AI players and an AI God play a 12-seat Werewolf game. Each player has an engine MCP server of its own, which keeps the roles apart. One message to the lead runs a whole game; voice and replay agents then turn it into audio, a web replay and a video.
+**A research team that argues.** Asked whether to migrate to Postgres 17, the lead created a performance researcher, an operations researcher and a reviewer, and opened a group chat. The reviewer challenged both researchers, and after two rounds the group reached a verdict.
 
-![God's-view replay of an AI Werewolf game](docs/public/showcase/werewolf-replay.webp)
+![Sped-up recording: one message to the lead, a three-person research team created, two rounds of debate and a conclusion, with no one stepping in](docs/public/showcase/research-run.webp)
 
 **A murder mystery with a tool built by Codex.** The lead had a Codex agent write a clue server, then created a game master and three players, gave each player a copy of the server locked to that player, and ran the game.
 
 ![Sped-up recording: Codex writes the clue server, each role gets its own locked instance, and the game plays through to the reveal](docs/public/showcase/mystery-run.webp)
 
-**A research team that argues.** Asked whether to migrate to Postgres 17, the lead created a performance researcher, an operations researcher and a reviewer, and opened a group chat. The reviewer challenged both researchers, and after two rounds the group reached a verdict. The recording at the top of this page is this run.
+For a full project built on agt, see [AI Werewolf](https://github.com/blacsheep/werewolf-game).
 
 ## Install
 
@@ -77,7 +79,7 @@ The installer puts a prebuilt `agt` in `~/.local/bin`; the Web console is built 
 
 AGT Studio is the console as an app for macOS, Windows and Linux, with a tray icon and notifications. Download the installer for your system (`.dmg`, `-setup.exe`, `.AppImage` or `.deb`) from the [latest release](https://github.com/blacsheep/agt/releases/latest). See [Desktop app](docs/guide/desktop.md).
 
-Either way, you need a model API that supports tool calls: OpenAI or a compatible service, Anthropic, or Google Gemini. Coding agents also need the tool they run on, such as the [Codex CLI](https://github.com/openai/codex), [Claude Code](https://claude.com/claude-code) or [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
+Either way, you need a model API that supports tool calls: OpenAI or a compatible service, Anthropic, or Google Gemini. Coding agents also need the tool they run on, such as the [Codex CLI](https://github.com/openai/codex), [Claude Code](https://claude.com/claude-code), [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), [OpenCode](https://github.com/anomalyco/opencode), [Antigravity CLI](https://antigravity.google) (`agy`) or [Pi](https://github.com/earendil-works/pi).
 
 ## Quick start
 
@@ -122,8 +124,8 @@ agt is a first implementation of an idea: agents that build their own team and w
 
 If the ideas are useful to you, fork it and adapt it to your own needs. Some directions we have thought of:
 
-- **One lead for many projects.** Each harness has its own working directory, so Codex, Claude Code and DeepSeek Harness sessions in different project directories can all join, each looking after its own project while you talk to a single lead. Some existing projects already manage sessions better; you are welcome to start from an idea like agt's and build something better.
-- **A base for multi-agent setups that need isolation.** Each agent sees only the conversations it is in and the tools attached to it, which suits games where players hold different information, such as Werewolf or a murder mystery. [AI Werewolf](https://github.com/blacsheep/werewolf-game) is built this way.
+- **One lead for many projects.** Each harness has its own working directory (and optional Git worktree isolation), so Codex, Claude Code, DeepSeek Harness, OpenCode, Antigravity and Pi sessions in different repositories can all join, each looking after its own project while you talk to a single lead.
+- **A base for multi-agent setups that need isolation.** Each agent sees only the conversations it is in and the tools attached to it, which suits workflows and games where participants hold different information, such as a murder mystery or [AI Werewolf](https://github.com/blacsheep/werewolf-game).
 - **Simulations in the style of an AI town.** Keep each character apart with agt, and put an interaction layer between them that decides who meets whom, when, and what they hear, then sends the messages to the right agents. Each character keeps its own memory and acts on its own, and the interaction layer drives how the world unfolds.
 
 Issues and pull requests are welcome too.
