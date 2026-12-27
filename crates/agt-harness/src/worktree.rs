@@ -144,8 +144,10 @@ pub fn ensure_with_setup(
 fn run_setup(repo: &Path, path: &Path, branch: &str, script: &str) -> Result<()> {
     #[cfg(windows)]
     let mut command = {
+        use std::os::windows::process::CommandExt;
         let mut cmd = Command::new("cmd");
-        cmd.args(["/C", script]);
+        // /D skips AutoRun; /S /C "..." strips only the outer quotes so inner quotes and %VAR% work.
+        cmd.raw_arg(format!("/D /S /C \"{script}\""));
         cmd
     };
     #[cfg(not(windows))]
