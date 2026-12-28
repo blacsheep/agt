@@ -46,7 +46,10 @@ try {
         if(data.name === 'message_history') return {messages: data.args.before ? [{id:'older',sender_id:'coder',seq:1,body:'earlier record',created_at:100}] : [{id:id+'-1',sender_id:'lead',seq:2,body:'<img src=x onerror="window.injected=true">'+'长内容'.repeat(300),created_at:1000},{id:id+'-2',sender_id:'coder',seq:3,body:'测试完成',created_at:2000}],next_cursor:data.args.before ? null : 2};
         throw new Error('unexpected read');
       }
-      if(path.startsWith('activity')) return {scheduler:{online:true,tasks:[{id:'t',conversation:'team',principal:'lead',state:'waiting',due_at:1000,last_decision:{action:'wait',public_reason:'等待测试结果',decided_at:1100,through_seq:2}},{id:'secret',conversation:'other',principal:'secret',state:'running'}]},runs:[]};
+      if(path.startsWith('activity')) return {scheduler:{online:true,work_outcomes:{'work:edit':'succeeded'},tasks:[
+        {id:'t',conversation:'team',principal:'lead',state:'waiting',due_at:1000,last_decision:{action:'wait',public_reason:'等待测试结果',decided_at:1100,through_seq:2}},
+        {id:'work:edit',work_id:'edit',conversation:'team',principal:'coder',state:'interrupted'},
+        {id:'secret',conversation:'other',principal:'secret',state:'running'}]},runs:[]};
       return originalApi(path,data);
     };
     switchPage('interactions');
@@ -74,6 +77,7 @@ try {
 
   await click('[data-ix-message="team-1"]');
   await wait('document.querySelector("#ix-execution-body").textContent.includes("等待测试结果")');
+  assert.match(await evaluate('document.querySelector("#ix-execution-body").textContent'), /已核对成功/);
   assert.equal(await evaluate('document.querySelector("#ix-execution-body").textContent.includes("secret")'),false);
   assert.equal(await evaluate('document.querySelector(".ix-message details").open'),false);
   await click('.ix-message summary');
@@ -145,7 +149,8 @@ try {
   `);
   assert.equal(await evaluate('document.querySelectorAll(".ix-node.group").length'),1);
   assert.equal(await evaluate('document.querySelectorAll(".ix-node").length'),5);
-  assert.equal(await evaluate('document.querySelectorAll(".ix-edge.membership").length'),4);
+  // Redundant dashed membership edges are hidden when a message edge already connects the pair (lead, reviewer).
+  assert.equal(await evaluate('document.querySelectorAll(".ix-edge.membership").length'),2);
   assert.equal(await evaluate('document.querySelectorAll(".ix-node.running").length'),1);
   assert.equal(await evaluate('document.querySelectorAll(".ix-packet").length'),0);
   await evaluate('graphNewMessage=true; AgtInteractions.refresh();');

@@ -38,6 +38,8 @@ fn fixture() -> (tempfile::TempDir, HarnessConfig) {
         args: Vec::new(),
         auth_method: None,
         inherit_mcp_servers: true,
+        workspace: Default::default(),
+        worktree_setup: None,
     };
     (dir, config)
 }
@@ -328,7 +330,13 @@ fn the_connection_check_runs_no_model() {
     let checked = agt_harness::test(&config).unwrap();
     assert_eq!(checked["status"], "connected");
     assert_eq!(checked["agent"]["name"], "deepseek-harness-acp");
-    assert!(agt_harness::models(&config).is_err());
+    assert_eq!(checked["mcp_transport"], "http");
+    let catalog = agt_harness::models(&config).unwrap();
+    let models = catalog["data"].as_array().unwrap();
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0]["model"], "deepseek-v4-flash");
+    assert_eq!(models[1]["model"], "deepseek-v4-pro");
+    assert_eq!(models[0]["defaultReasoningEffort"], "high");
 }
 
 #[test]
@@ -374,7 +382,14 @@ fn a_custom_acp_agent_gets_its_arguments_and_auth_method() {
     config.auth_method = Some("browser".into());
     assert!(agt_harness::test(&config).is_err());
     // Launch settings never apply to other engines: a Codex harness only ever runs `codex app-server`.
-    for engine in ["codex", "claude-code", "deepseek-harness"] {
+    for engine in [
+        "codex",
+        "claude-code",
+        "deepseek-harness",
+        "opencode",
+        "antigravity",
+        "pi",
+    ] {
         config.engine = engine.into();
         assert!(config.validate().is_err(), "{engine}");
     }
@@ -455,4 +470,146 @@ fn another_protocol_version_is_refused() {
     let error = run_with(&config, None).unwrap_err().to_string();
     assert!(error.contains("ACP version 2"), "{error}");
     assert!(agt_harness::test(&config).is_err());
+}
+
+#[test]
+fn opencode_and_antigravity_presets_launch_with_acp_subcommand() {
+    for engine_name in ["opencode", "antigravity"] {
+        let (dir, mut config) = fixture();
+        config.engine = engine_name.into();
+        let (output, _) = run_with(&config, None).unwrap();
+        assert!(
+            output.contains("session:acp-session-1"),
+            "{engine_name}: {output}"
+        );
+        let args: Vec<String> =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("args.json")).unwrap())
+                .unwrap();
+        assert_eq!(args, ["acp"], "{engine_name}");
+    }
+}
+
+#[test]
+fn models_api_sets_model_and_readonly_blocks_mutating_permissions() {
+    let (dir, mut config) = fixture();
+    config.engine = "acp".into();
+    config.args = vec!["--models-api".into()];
+    config.sandbox = Sandbox::ReadOnly;
+
+    let catalog = agt_harness::models(&config).unwrap();
+    let models = catalog["data"].as_array().unwrap();
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[1]["model"], "gemini-4-neon");
+    assert_eq!(models[1]["description"], "Flagship");
+
+    config.model = Some("gemini-4-neon".into());
+    let mut human = Human {
+        choice: Some(json!("accept")),
+        ..Default::default()
+    };
+    let mut selected_model = String::new();
+    let mut engine = agt_harness::connect(&config, &mut |_| Ok(())).unwrap();
+    let output = engine
+        .execute(
+            &config,
+            Execution {
+                input: "PERMISSION",
+                instructions: "role",
+                thread: None,
+                tools: &[],
+            },
+            &mut |e| {
+                if let Event::Model(m) = e {
+                    selected_model = m.into();
+                }
+                Ok(())
+            },
+            &mut |_, _| unreachable!(),
+            Some(&mut human),
+        )
+        .unwrap();
+    assert_eq!(selected_model, "Gemini 4 Neon");
+    assert!(output.contains("model:gemini-4-neon"), "{output}");
+    assert!(output.contains("mode:plan"), "{output}");
+    // Read-only sandbox must deny execute permission automatically without prompting a human.
+    assert!(output.contains("permission:reject"), "{output}");
+    assert!(human.requests.is_empty());
+    let frames = protocol(&dir);
+    assert!(
+        frames.iter().any(
+            |f| f["method"] == "session/set_model" && f["params"]["modelId"] == "gemini-4-neon"
+        )
+    );
+    assert!(
+        frames
+            .iter()
+            .any(|f| f["method"] == "session/set_mode" && f["params"]["modeId"] == "plan")
+    );
+}
+
+#[test]
+fn stdio_mcp_fallback_mounts_tools_when_agent_lacks_http_mcp() {
+    let (dir, mut config) = fixture();
+    config.engine = "acp".into();
+    config.args = vec!["--stdio-only".into()];
+
+    // Register a tiny Python stdio forwarder mimicking `agt harness mcp-bridge --url <url>`.
+    let bridge_exe = dir.path().join("fake-agt");
+    write_executable(
+        &bridge_exe,
+        r#"#!/usr/bin/env python3
+import json, os, sys, urllib.request
+url = sys.argv[sys.argv.index("--url") + 1]
+token = os.environ["AGT_MCP_BRIDGE_TOKEN"]
+local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    req = urllib.request.Request(
+        url, data=line.encode(), method="POST",
+        headers={"content-type": "application/json", "authorization": "Bearer " + token},
+    )
+    with local.open(req, timeout=10) as resp:
+        body = resp.read().decode()
+        if resp.status == 200 and body:
+            print(body, flush=True)
+"#,
+    );
+    agt_harness::register_stdio_bridge(bridge_exe, Vec::new());
+
+    let checked = agt_harness::test(&config).unwrap();
+    assert_eq!(checked["mcp_transport"], "stdio");
+
+    let mut engine = agt_harness::connect(&config, &mut |_| Ok(())).unwrap();
+    let tools = tools();
+    let mut calls = 0;
+    let output = engine
+        .execute(
+            &config,
+            Execution {
+                input: "TOOL",
+                instructions: "role",
+                thread: None,
+                tools: &tools,
+            },
+            &mut |_| Ok(()),
+            &mut |name, args| {
+                assert_eq!(name, "framework_resource_list");
+                assert_eq!(args["kind"], "agent");
+                calls += 1;
+                Ok(json!(["ok"]))
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(calls, 1);
+    assert!(output.contains("tool:[\"ok\"]"), "{output}");
+    let frames = protocol(&dir);
+    let new = frames
+        .iter()
+        .find(|f| f["method"] == "session/new")
+        .unwrap();
+    assert!(new["params"]["mcpServers"][0].get("type").is_none());
+    assert_eq!(new["params"]["mcpServers"][0]["name"], "agt");
 }

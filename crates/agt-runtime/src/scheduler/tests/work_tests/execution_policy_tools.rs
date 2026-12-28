@@ -13,7 +13,7 @@ fn scheduling_policy_is_created_atomically_and_revision_fenced() {
         },
         lead,
     );
-    let args = json!({"assignee":"b","conversation":chat,"input":"independent work","request_key":"policy-work","execution_policy":{"parallel":true,"exclusive_resources":["game:1"]}});
+    let args = json!({"assignee":"b","conversation":chat,"input":"independent work","request_key":"policy-work","execution_policy":{"parallel":true}});
     let item = control.call("task_request", args.clone()).unwrap();
     assert_eq!(item["execution_policy"]["parallel"], true);
     assert_eq!(
@@ -23,7 +23,7 @@ fn scheduling_policy_is_created_atomically_and_revision_fenced() {
     let mut conflict = args.clone();
     conflict["execution_policy"]["parallel"] = json!(false);
     assert!(control.call("task_request", conflict).is_err());
-    let changed=control.call("task_execution_policy",json!({"task_id":item["id"],"expected_revision":item["revision"],"reason":"shared state requires ordering","execution_policy":{"parallel":false,"exclusive_resources":["game:1"]}})).unwrap();
+    let changed=control.call("task_execution_policy",json!({"task_id":item["id"],"expected_revision":item["revision"],"reason":"shared state requires ordering","execution_policy":{"parallel":false}})).unwrap();
     assert_eq!(changed["execution_policy"]["parallel"], false);
     assert!(control.call("task_execution_policy",json!({"task_id":item["id"],"expected_revision":item["revision"],"reason":"stale write","execution_policy":{"parallel":true}})).is_err());
     assert_eq!(

@@ -456,9 +456,15 @@ function showRestoreChat(c) {
   formHandler(async () => { await restoreChat(c.id); $('#modal').close(); });
 }
 function discussionTasks(id) { return state.scheduler.tasks.filter(t => t.conversation === id); }
-function agentStates(tasks) {
+function memberState(task, scheduler = state.scheduler) {
+  if (task.work_notification || !['interrupted', 'outcome_unknown'].includes(task.state)) return task.state;
+  const outcome = scheduler.work_outcomes?.[task.id];
+  if (outcome === 'succeeded' || outcome === 'failed') return `verified_${outcome}`;
+  return outcome === 'outcome_unknown' ? outcome : task.state;
+}
+function agentStates(tasks, scheduler = state.scheduler) {
   const rank = t => {
-    const round = state.scheduler.discussions.find(d => d.id === t.discussion);
+    const round = scheduler.discussions?.find(d => d.id === t.discussion);
     if (round?.state === 'ended') return 2;
     return ['evaluating', 'responding', 'input'].includes(t.state) ? 0 : ['waiting', 'queued', 'ready_to_reply'].includes(t.state) ? 1 : 2;
   };
@@ -479,10 +485,10 @@ function workingState(principal) {
   const c = state.conversations.find(e => e.conversation.id === task.conversation)?.conversation;
   return { label: task.state === 'evaluating' ? $t('正在思考') : $t('正在回复'), conversation: c ? conversationName(c) : '' };
 }
-function participationView(t) {
-  const round = state.scheduler.discussions.find(d => d.id === t.discussion);
+function participationView(t, scheduler = state.scheduler) {
+  const round = scheduler.discussions?.find(d => d.id === t.discussion);
   const active = ['queued', 'evaluating', 'ready_to_reply', 'responding', 'input', 'waiting', 'blocked', 'limited'].includes(t.state);
-  if (!state.scheduler.online && active) return { label: $t('状态待确认'), tone: 'attention', source: $t('服务连接'), detail: $t('回复服务未连接，以下为最近保存的状态。') };
+  if (!scheduler.online && active) return { label: $t('状态待确认'), tone: 'attention', source: $t('服务连接'), detail: $t('回复服务未连接，以下为最近保存的状态。') };
   if (active && ['paused', 'ended', 'limited'].includes(round?.state)) {
     const running = ['evaluating', 'responding', 'input'].includes(t.state);
     if (round.state === 'ended') return {label:$t('正在停止'),tone:'attention',source:$t('会话控制'),detail:$t('停止已请求，等待执行器确认。')};
@@ -502,12 +508,14 @@ function participationView(t) {
     completed: [$t('已完成回复'), 'done', $t('处理结果'), $t('本次处理已结束，可在聊天中查看回复。')],
     failed: [$t('处理失败'), 'attention', $t('执行异常'), $t('本次处理未完成，请检查配置或连接；调试模式可查看错误。')],
     outcome_unknown: [$t('结果待核对'), 'attention', $t('执行异常'), $t('无法确认执行结果，请核对原始执行和文件改动。')],
+    verified_succeeded: [$t('已核对成功'), 'done', $t('人工核对'), $t('已记录人工核对结论，原始执行事实保留。')],
+    verified_failed: [$t('已核对失败'), 'attention', $t('人工核对'), $t('任务已核对失败，可在任务详情中手动创建重试。')],
     interrupted: [$t('回复已中断'), 'attention', $t('执行异常'), $t('回复中断，请查看运行记录。')],
     blocked: [$t('需要工具授权'), 'attention', $t('框架规则'), $t('外部工具尚未获得所需的执行授权。')],
     limited: [$t('本轮已达上限'), 'attention', $t('框架规则'), $t('已达到回复上限，发送新消息可重置。')],
     canceled: [$t('已取消'), 'muted', $t('处理结果'), $t('本次任务已取消。')],
   };
-  const [label, tone, source, detail] = views[t.state] || [$t('等待处理'), 'muted', $t('状态记录'), $t('暂无详细状态说明。')];
+  const [label, tone, source, detail] = views[memberState(t, scheduler)] || [$t('等待处理'), 'muted', $t('状态记录'), $t('暂无详细状态说明。')];
   return { label, tone, source, detail };
 }
 function presenceMarkup(t) {
@@ -561,15 +569,31 @@ function idleText(round) {
 function renderReplyStatus() {
   const id = state.conversation?.id;
   const own = canParticipate();
-  const tasks = agentStates(discussionTasks(id));
+  const history = discussionTasks(id);
+  const tasks = agentStates(history);
   const rounds = state.scheduler.discussions.filter(d => d.conversation === id);
   const running = tasks.some(t => ['evaluating', 'responding', 'input'].includes(t.state));
   const current = rounds[0];
   $('#execute').disabled = !id || !own || state.conversation.state !== 'active' || running;
   $('#reply-status').classList.toggle('hidden', !id || isObserver() || currentEntry()?.left_message_seq != null || (!current && !tasks.length && state.scheduler.online));
-  $('#reply-status').classList.toggle('problem', !state.scheduler.online || tasks.some(t => ['failed', 'blocked', 'limited', 'interrupted', 'outcome_unknown'].includes(t.state)));
+  const issues = tasks.filter(t => ['failed', 'blocked', 'limited', 'interrupted', 'outcome_unknown', 'verified_failed'].includes(memberState(t)));
+  $('#reply-status').classList.toggle('problem', !state.scheduler.online || issues.length > 0);
+  const review = history.find(t => t.work_id && !t.work_notification && memberState(t) === 'outcome_unknown');
+  const target = review || tasks.find(t => memberState(t) === 'verified_failed');
+  const button = $('#review-work');
+  button.classList.toggle('hidden', !target || isObserver());
+  button.textContent = review ? $t('查看待核对任务') : $t('查看任务详情');
+  button.onclick = target ? () => AgtTasks.show(target.work_id) : null;
   const pending = tasks.filter(t => ['evaluating', 'responding', 'ready_to_reply', 'waiting', 'queued'].includes(t.state));
-  $('#reply-detail').textContent = !state.scheduler.online ? $t('回复服务未连接 · 请重新启动服务；未完成的提醒会保留') : current?.state === 'paused' ? (running ? $t('正在暂停 · 当前回复结束后停止') : $t('已暂停 · 可点击「继续回复」')) : current?.state === 'ended' ? $t('本轮讨论已结束 · 发送新消息可开始新一轮') : current?.state === 'limited' ? (running ? $t('当前执行继续 · 后续任务等待续期') : $t('等待授权或额度续期 · 可点击「继续回复」')) : pending.length ? participationSummary(tasks) : tasks.some(t => ['failed', 'blocked', 'interrupted', 'outcome_unknown'].includes(t.state)) ? $t('部分回复未完成 · 请查看成员状态') : current?.state === 'active' ? idleText(current) : $t('本轮暂时没有新的发言');
+  $('#reply-detail').textContent = !state.scheduler.online ? $t('回复服务未连接 · 请重新启动服务；未完成的提醒会保留')
+    : current?.state === 'paused' ? (running ? $t('正在暂停 · 当前回复结束后停止') : $t('已暂停 · 可点击「继续回复」'))
+    : current?.state === 'ended' ? $t('本轮讨论已结束 · 发送新消息可开始新一轮')
+    : current?.state === 'limited' ? (running ? $t('当前执行继续 · 后续任务等待续期') : $t('等待授权或额度续期 · 可点击「继续回复」'))
+    : pending.length || running ? participationSummary(tasks)
+    : issues.some(t => ['outcome_unknown', 'verified_failed'].includes(memberState(t))) ? participationSummary(issues)
+    : issues.length ? $t('部分回复未完成 · 请查看成员状态')
+    : tasks.some(t => memberState(t) === 'verified_succeeded') ? $t('已核对成功')
+    : current?.state === 'active' ? idleText(current) : $t('本轮暂时没有新的发言');
   $('#pause-reply').classList.toggle('hidden', !own || !rounds.some(d => d.state === 'active'));
   $('#pause-reply').disabled = false;
   $('#end-reply').classList.toggle('hidden', isObserver());
@@ -762,18 +786,18 @@ function friendlyFailure(error, status) {
   if (/timeout|timed out|HTTP request/i.test(error || '')) return $t('暂时连接不到模型服务，请检查网络和服务地址，稍后发送新消息。');
   return $t('请检查模型与角色设置；也可开启调试模式查看详细原因。失败消息不会自动重跑。');
 }
-let threadSignature = '';
+let threadSignature = '', activityRequest = 0;
 async function activity() {
-  const generation = state.generation;
+  const generation = state.generation, request = ++activityRequest;
   try {
     const query = state.conversation ? '?' + new URLSearchParams({conversation: state.conversation.id, viewer: state.viewer || state.boot.principal}) : '';
-    const data = await api('activity' + query); if (generation !== state.generation) return;
+    const data = await api('activity' + query); if (generation !== state.generation || request !== activityRequest) return;
     state.runs = data.runs; state.scheduler = data.scheduler; window.AgtInteractions?.statusChanged();
     // A Run settling (or a new conversation) moves its record into the message thread.
     const threads = JSON.stringify([state.viewer, state.conversation?.id, state.runs.filter(r => r.conversation === state.conversation?.id).map(r => r.id + r.state)]);
     if (threads !== threadSignature) { threadSignature = threads; AgtRunThreads.load(); } renderReplyStatus(); renderActivity(); window.AgtTasks?.refresh();
   } catch (error) {
-    if (generation === state.generation) { state.runs=state.runs.map(r=>({...r,progress:null,tool_activity:null})); state.scheduler.online = false; window.AgtInteractions?.statusChanged(); renderReplyStatus(); renderActivity(); }
+    if (generation === state.generation && request === activityRequest) { state.runs=state.runs.map(r=>({...r,progress:null,tool_activity:null})); state.scheduler.online = false; window.AgtInteractions?.statusChanged(); renderReplyStatus(); renderActivity(); }
     throw error;
   }
 }
@@ -946,8 +970,11 @@ function renderAgents() {
     const bindings = state.boot.bindings.filter(b => b.agent === ref(a));
     const binding = bindings[0], enabled = bindings.some(b => b.enabled !== false);
     const status = enabled ? bindings.some(b=>b.enabled === false) ? $t('部分启用') : $t('已启用') : binding ? $t('已停用') : $t('未启用');
-    const model = a.harness ? `Codex · ${ref(a.harness)}` : a.model ? `${a.model.category || 'default'}/${a.model.name}` : $t('未配置模型');
-    return `<article class="agent-card" data-tone="${toneOf(bindings[0]?.principal || ref(a))}" data-principals="${esc(bindings.map(b => b.principal).join(' '))}"><label class="agent-select"><input type="checkbox" data-select-agent="${esc(ref(a))}" ${selectedAgents.has(ref(a)) ? 'checked' : ''} ${agentBatchBusy ? 'disabled' : ''}><span class="visually-hidden">${$t('选择 {0}', [esc(a.name)])}</span></label><div class="card-head"><button type="button" class="agent-open" data-agent-detail="${esc(ref(a))}" aria-label="${$t('查看 {0} 的详情', [esc(a.name)])}"><span class="avatar" data-tone="${toneOf(bindings[0]?.principal || ref(a))}" aria-hidden="true">${esc(initialOf(a.name))}</span><span><h3>${esc(a.name)}</h3><small>${esc(model)}</small></span></button><span class="binding-indicator ${enabled ? 'bound' : ''}" title="${status}">${status}</span></div><p class="agent-live" aria-live="polite"></p><p class="agent-description">${esc(a.description || $t('尚未填写角色说明。'))}</p><div class="agent-capabilities"><span class="tag">${a.skills?.length || 0} Skills · ${a.mcps?.length || 0} MCP</span>${a.builtin_tools?.includes('resource_management') ? `<span class="tag good">${$t('内置资源管理')}</span>` : ''}</div><div class="card-actions"><button class="secondary" data-toggle-agent="${esc(ref(a))}" data-enable="${!enabled}" ${agentBatchBusy ? 'disabled' : ''}>${enabled ? $t('停用') : $t('启用')}</button><button class="secondary" data-edit-agent="${esc(ref(a))}">${$t('编辑角色')}</button>${binding ? `<button class="quiet" data-direct="${esc(binding.principal)}">${$t('发起私聊 ↗')}</button>` : ''}</div><details class="card-options"><summary>${$t('配置与管理')}</summary><div><button class="secondary" data-bind="${esc(ref(a))}">${$t('运行设置')}</button>${resourceActions('agent', a)}</div></details></article>`;
+    const harnessItem = a.harness ? items('harness').find(h => ref(h) === ref(a.harness)) : null;
+    const modelHtml = a.harness
+      ? `<span class="meta-pills"><span class="engine-pill">${esc(engineName(harnessItem?.engine || 'harness'))}</span><span>${esc(ref(a.harness))}</span></span>`
+      : esc(a.model ? `${a.model.category || 'default'}/${a.model.name}` : $t('未配置模型'));
+    return `<article class="agent-card" data-tone="${toneOf(bindings[0]?.principal || ref(a))}" data-principals="${esc(bindings.map(b => b.principal).join(' '))}"><label class="agent-select"><input type="checkbox" data-select-agent="${esc(ref(a))}" ${selectedAgents.has(ref(a)) ? 'checked' : ''} ${agentBatchBusy ? 'disabled' : ''}><span class="visually-hidden">${$t('选择 {0}', [esc(a.name)])}</span></label><div class="card-head"><button type="button" class="agent-open" data-agent-detail="${esc(ref(a))}" aria-label="${$t('查看 {0} 的详情', [esc(a.name)])}"><span class="avatar" data-tone="${toneOf(bindings[0]?.principal || ref(a))}" aria-hidden="true">${esc(initialOf(a.name))}</span><span><h3>${esc(a.name)}</h3><small>${modelHtml}</small></span></button><span class="binding-indicator ${enabled ? 'bound' : ''}" title="${status}">${status}</span></div><p class="agent-live" aria-live="polite"></p><p class="agent-description">${esc(a.description || $t('尚未填写角色说明。'))}</p><div class="agent-capabilities"><span class="tag">${a.skills?.length || 0} Skills · ${a.mcps?.length || 0} MCP</span>${a.builtin_tools?.includes('resource_management') ? `<span class="tag good">${$t('内置资源管理')}</span>` : ''}</div><div class="card-actions"><button class="secondary" data-toggle-agent="${esc(ref(a))}" data-enable="${!enabled}" ${agentBatchBusy ? 'disabled' : ''}>${enabled ? $t('停用') : $t('启用')}</button><button class="secondary" data-edit-agent="${esc(ref(a))}">${$t('编辑角色')}</button>${binding ? `<button class="quiet" data-direct="${esc(binding.principal)}">${$t('发起私聊 ↗')}</button>` : ''}</div><details class="card-options"><summary>${$t('配置与管理')}</summary><div><button class="secondary" data-bind="${esc(ref(a))}">${$t('运行设置')}</button>${resourceActions('agent', a)}</div></details></article>`;
   }).join('') || empty($t('创建你的第一位 Agent'), $t('先在资源库配置模型，再为 Agent 指定角色与能力。'));
   renderAgentSelection(); renderAgentPulse();
   $$('[data-select-agent]').forEach(b=>b.onchange=()=>{ b.checked ? selectedAgents.add(b.dataset.selectAgent) : selectedAgents.delete(b.dataset.selectAgent); renderAgentSelection(); });
@@ -1081,7 +1108,7 @@ async function showResourceDetail(kind, reference) {
     if (r.description) pairs.push([$t('说明'), r.description]);
     if (kind === 'provider') pairs.push(['Base URL', r.base_url], [$t('密钥'), r.api_key_configured ? $t('已配置') : $t('未配置')]);
     if (kind === 'model') pairs.push(['Provider', ref(r.provider)], [$t('模型名称'), r.model], [$t('API 协议'), r.api_format], [$t('推理强度'), r.params.reasoning_effort || $t('未指定')], [$t('温度'), r.params.reasoning_effort ? $t('指定推理强度时不发送') : r.params.temperature], [$t('输出上限'), r.params.max_tokens ?? $t('未指定')], [$t('上下文窗口'), `${r.capabilities.context_window ?? 272000} tokens`], [$t('超时'), $t('{0} 秒', [r.params.timeout])], [$t('工具调用'), r.capabilities.tool_call ? $t('开启') : $t('关闭')]);
-    if (kind === 'harness') pairs.push([$t('执行引擎'), engineName(r.engine)], [$t('可执行文件'), r.executable], [$t('工作目录'), r.working_directory], [$t('默认模型'), r.model || $t('使用 Codex 默认配置')], [$t('默认思考档位'), r.reasoning_effort || $t('沿用默认')], [$t('文件权限'), r.sandbox === 'workspace_write' ? $t('工作区可写') : $t('只读')], [$t('超时'), $t('{0} 秒', [r.timeout_seconds])]);
+    if (kind === 'harness') pairs.push([$t('执行引擎'), engineName(r.engine)], [$t('可执行文件'), r.executable], [$t('工作目录'), r.working_directory], [$t('工作区模式'), r.workspace === 'worktree' ? $t('Git Worktree（隔离分支）') : $t('共享目录')], ...(r.worktree_setup ? [[$t('Worktree 初始化命令'), r.worktree_setup]] : []), [$t('默认模型'), r.model || $t('使用引擎默认配置')], [$t('默认思考档位'), r.reasoning_effort || $t('沿用默认')], [$t('文件权限'), r.sandbox === 'workspace_write' ? $t('工作区可写') : $t('只读')], [$t('超时'), $t('{0} 秒', [r.timeout_seconds])]);
     if (kind === 'agent') pairs.push([r.harness ? 'Harness' : $t('模型'), ref(r.harness || r.model)], ['Prompt', ref(r.prompt)], ['Skills', r.skills.join($t('、')) || $t('无')], ['MCP', r.mcps.map(ref).join($t('、')) || $t('无')], [$t('内置工具'), (r.builtin_tools||[]).map(k=>({resource_management:$t('资源管理'),task_collaboration:$t('任务协作'),local_execution:$t('本机命令')})[k]||k).join($t('、')) || $t('无')]);
     if (kind === 'mcp') pairs.push([$t('连接方式'), r.transport], [$t('目标'), r.target || $t('未指定')]);
     const details = `<dl class="resource-details">${pairs.map(([label, text]) => `<dt>${esc(label)}</dt><dd>${esc(text)}</dd>`).join('')}</dl>`;
@@ -1396,9 +1423,9 @@ init();
 function executionFields(agent = {}) {
   const model = agent.model ? ref(agent.model) : '';
   const harness = agent.harness ? ref(agent.harness) : '';
-  const harnesses = items('harness').map(e => [ref(e), `${e.name} · Codex`]);
+  const harnesses = items('harness').map(e => [ref(e), `${e.name} · ${engineName(e.engine)}`]);
   if (harness && !harnesses.some(([id]) => id === harness)) harnesses.push([harness, $t('{0}（连接不可用）', [harness])]);
-  return `<section class="execution-settings"><div class="form-grid">${field($t('执行方式'), `<select name="execution">${options([['native',$t('AGT 内置')],['external',$t('外部 Harness')]], harness ? 'external' : 'native')}</select>`)}<div data-execution-native>${field($t('模型'), `<select name="model" required><option value="">${$t('选择模型…')}</option>${options(items('model').map(m=>[ref(m),`${m.name} · ${m.model}`]),model)}</select>`)}</div><div data-execution-external class="hidden">${field('Harness', `<select name="harness"><option value="">${$t('选择 Harness…')}</option>${options(harnesses,harness)}</select>`, harnesses.length ? $t('复用连接配置，每位 Agent 的会话上下文独立。') : $t('请先在资源库创建 Harness。'))}</div></div><p data-execution-external class="form-note hidden">${$t('Codex 管理工具循环和上下文压缩；仅响应私聊和群内 @。支持角色 Prompt、Skills 正文和内置资源工具，暂不挂载 AGT MCP。工作目录由Harness决定。')}</p></section>`;
+  return `<section class="execution-settings"><div class="form-grid">${field($t('执行方式'), `<select name="execution">${options([['native',$t('AGT 内置')],['external',$t('外部 Harness')]], harness ? 'external' : 'native')}</select>`)}<div data-execution-native>${field($t('模型'), `<select name="model" required><option value="">${$t('选择模型…')}</option>${options(items('model').map(m=>[ref(m),`${m.name} · ${m.model}`]),model)}</select>`)}</div><div data-execution-external class="hidden">${field('Harness', `<select name="harness"><option value="">${$t('选择 Harness…')}</option>${options(harnesses,harness)}</select>`, harnesses.length ? $t('复用连接配置，每位 Agent 的会话上下文独立。') : $t('请先在资源库创建 Harness。'))}</div></div><p data-execution-external class="form-note hidden">${$t('外部引擎管理自己的工具循环与上下文；仅响应私聊和群内 @。支持角色 Prompt、Skills 正文与内置资源工具，工作目录与隔离模式由 Harness 决定。')}</p></section>`;
 }
 function executionData(data) { return data.get('execution') === 'external' ? {harness:data.get('harness')} : {model:data.get('model')}; }
 function bindExecutionFields() {
@@ -1422,11 +1449,14 @@ function bindExecutionFields() {
   };
   selector.onchange=update; $('#modal-form [name=harness]').onchange=update; update();
 }
-const engineName = engine => ({codex:'Codex','claude-code':'Claude Code','deepseek-harness':'DeepSeek Harness',acp:$t('其他 ACP Agent')})[engine] || engine;
+const engineName = engine => ({codex:'Codex','claude-code':'Claude Code','deepseek-harness':'DeepSeek Harness',opencode:'OpenCode',antigravity:'Antigravity',pi:'Pi',acp:$t('其他 ACP Agent')})[engine] || engine;
+const worktreeBadge = wt => wt ? `<span class="worktree-pill${wt.dirty?' dirty':''}" title="${esc(wt.dirty?$t('隔离分支有未提交改动'):$t('Git Worktree 隔离分支'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5c0 4-6 3-12 7"/></svg><span>${esc(wt.branch)}</span></span>` : '';
+document.addEventListener('click', e => { const p = $('.topbar-prefs[open]'); if (p && !p.contains(e.target)) p.open = false; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const p = $('.topbar-prefs[open]'); if (p) p.open = false; } });
 function harnessFields(value = {}) {
-  return `<section class="harness-intro"><p>${$t('连接服务器上已安装的 Codex、Claude Code 或 DeepSeek Harness。每个 Harness 独立配置项目和默认模型；已有会话保存自己的配置快照。')}</p></section>${field($t('执行引擎'), `<select name="engine">${options([['codex','Codex'],['claude-code','Claude Code'],['deepseek-harness','DeepSeek Harness'],['acp',$t('其他 ACP Agent')]],value.engine || 'codex')}</select>`)}${field($t('说明'), `<textarea name="harness_description" maxlength="4096">${esc(value.description||'')}</textarea>`)}${field($t('可执行文件'), `<input name="executable" value="${esc(value.executable || '')}" placeholder="/usr/local/bin/codex" required>`, $t('服务器上的绝对路径，可运行 command -v codex、command -v claude 或 command -v dsh 查询。'))}${field($t('项目工作目录'), `<input name="working_directory" value="${esc(value.working_directory || '')}" placeholder="/home/user/projects/demo" required>`, $t('同一目录中的 Agent 会共享文件；并行开发建议使用不同目录或 worktree。'))}<div class="form-grid">${field($t('文件权限'), `<select name="sandbox">${options([['read_only',$t('只读 · 分析与审查')],['workspace_write',$t('工作区可写 · 开发与修改')]],value.sandbox || 'read_only')}</select>`)}${field($t('任务超时（秒）'), `<input type="number" name="timeout_seconds" min="10" max="86400" value="${value.timeout_seconds || 1800}" required>`)}</div><details class="harness-options"${value.engine==='acp'?' open':''}><summary>${$t('其他 ACP Agent 的启动设置')}</summary>${field($t('启动参数'), `<textarea name="acp_args" rows="2" spellcheck="false">${esc((value.args||[]).join('\n'))}</textarea>`, $t('每行一个参数，例如 codex-acp 不需要参数。只在执行引擎为“其他 ACP Agent”时使用。'))}${field($t('认证方式（可选）'), `<input name="acp_auth" value="${esc(value.auth_method||'')}" placeholder="api-key" spellcheck="false">`, $t('Agent 需要登录时选择的 ACP 认证方式；检查连接会列出可选值。'))}</details><details class="harness-options"><summary>${$t('模型与认证说明')}</summary>${field($t('默认思考档位（可选）'), `<input name="external_effort" value="${esc(value.reasoning_effort||'')}" placeholder="${$t('留空沿用引擎默认')}">`)}${field($t('默认模型（可选）'), `<input name="external_model" value="${esc(value.model || '')}" placeholder="${$t('留空使用引擎默认模型')}">`)}<p class="form-note">${$t('认证沿用服务器运行账号的配置：Codex 请先完成 codex login，Claude Code 请先在服务器上登录 claude，DeepSeek Harness 请先在它的 Models 页保存 DEEPSEEK_API_KEY。引擎按已选文件权限执行，超出权限的请求按工作空间的 Harness 审批模式处理。/new 重置工作上下文，不删除引擎自身的长期记忆或项目文件。')}</p></details>`;
+  return `<section class="harness-intro"><p>${$t('连接服务器上已安装的 Codex、Claude Code、DeepSeek Harness、OpenCode、Antigravity、Pi 或其他 ACP Agent。每个 Harness 独立配置项目和默认模型；已有会话保存自己的配置快照。')}</p></section>${field($t('执行引擎'), `<select name="engine">${options([['codex','Codex'],['claude-code','Claude Code'],['deepseek-harness','DeepSeek Harness'],['opencode','OpenCode'],['antigravity','Antigravity'],['pi','Pi'],['acp',$t('其他 ACP Agent')]],value.engine || 'codex')}</select>`)}${field($t('说明'), `<textarea name="harness_description" maxlength="4096">${esc(value.description||'')}</textarea>`)}${field($t('可执行文件'), `<input name="executable" value="${esc(value.executable || '')}" placeholder="/usr/local/bin/codex" required>`, $t('服务器上的绝对路径，可运行 command -v codex、claude、dsh、opencode、agy 或 pi 查询。'))}${field($t('项目工作目录'), `<input name="working_directory" value="${esc(value.working_directory || '')}" placeholder="/home/user/projects/demo" required>`, $t('同一目录中的 Agent 会共享文件；并行开发建议使用不同目录或 worktree。'))}<div class="form-grid">${field($t('工作区模式'), `<select name="workspace">${options([['shared',$t('共享目录 · 直接在原目录工作')],['worktree',$t('Git Worktree · 每个会话独立分支')]],value.workspace || 'shared')}</select>`)}${field($t('文件权限'), `<select name="sandbox">${options([['read_only',$t('只读 · 分析与审查')],['workspace_write',$t('工作区可写 · 开发与修改')]],value.sandbox || 'read_only')}</select>`)}</div>${field($t('Worktree 初始化命令（可选）'), `<textarea name="worktree_setup" rows="2" spellcheck="false" placeholder="cp &quot;$AGT_WORKTREE_REPO/.env&quot; .env">${esc(value.worktree_setup || '')}</textarea>`, $t('仅在工作区模式为 Git Worktree 时生效；每个新 worktree 创建后运行一次，可用环境变量 AGT_WORKTREE_REPO、AGT_WORKTREE_PATH、AGT_WORKTREE_BRANCH。'))}${field($t('任务超时（秒）'), `<input type="number" name="timeout_seconds" min="10" max="86400" value="${value.timeout_seconds || 1800}" required>`)}<details class="harness-options"${value.engine==='acp'?' open':''}><summary>${$t('其他 ACP Agent 的启动设置')}</summary>${field($t('启动参数'), `<textarea name="acp_args" rows="2" spellcheck="false">${esc((value.args||[]).join('\n'))}</textarea>`, $t('每行一个参数，例如 codex-acp 不需要参数。只在执行引擎为“其他 ACP Agent”时使用。'))}${field($t('认证方式（可选）'), `<input name="acp_auth" value="${esc(value.auth_method||'')}" placeholder="api-key" spellcheck="false">`, $t('Agent 需要登录时选择的 ACP 认证方式；检查连接会列出可选值。'))}</details><details class="harness-options"><summary>${$t('模型与认证说明')}</summary>${field($t('默认思考档位（可选）'), `<input name="external_effort" value="${esc(value.reasoning_effort||'')}" placeholder="${$t('留空沿用引擎默认')}">`)}${field($t('默认模型（可选）'), `<input name="external_model" value="${esc(value.model || '')}" placeholder="${$t('留空使用引擎默认模型')}">`)}<p class="form-note">${$t('认证沿用服务器运行账号的配置：各编程 Agent 需先在本机完成登录或 API Key 配置（如 codex login、claude、dsh、opencode、agy 或 pi）。引擎按已选文件权限执行，超出权限的请求按工作空间的 Harness 审批模式处理。/new 重置工作上下文，不删除引擎自身的长期记忆或项目文件。')}</p></details>`;
 }
-function harnessData(data) { const engine=data.get('engine')||'codex'; const acp=engine==='acp'?{args:String(data.get('acp_args')||'').split('\n').map(a=>a.trim()).filter(Boolean),auth_method:String(data.get('acp_auth')||'').trim()||null}:{}; return {engine,...acp,description:data.get('harness_description').trim(),reasoning_effort:data.get('external_effort').trim()||null,executable:data.get('executable').trim(),working_directory:data.get('working_directory').trim(),sandbox:data.get('sandbox'),model:data.get('external_model').trim() || null,timeout_seconds:Number(data.get('timeout_seconds'))}; }
+function harnessData(data) { const engine=data.get('engine')||'codex'; const workspace=data.get('workspace')||'shared'; const setup=String(data.get('worktree_setup')||'').trim(); const acp=engine==='acp'?{args:String(data.get('acp_args')||'').split('\n').map(a=>a.trim()).filter(Boolean),auth_method:String(data.get('acp_auth')||'').trim()||null}:{}; return {engine,...acp,description:data.get('harness_description').trim(),reasoning_effort:data.get('external_effort').trim()||null,executable:data.get('executable').trim(),working_directory:data.get('working_directory').trim(),workspace,worktree_setup:workspace==='worktree'&&setup?setup:null,sandbox:data.get('sandbox'),model:data.get('external_model').trim() || null,timeout_seconds:Number(data.get('timeout_seconds'))}; }
 async function showHarnessEdit(reference) {
   dialog($t('编辑Harness · {0}', [reference]),`<p class="form-note">${$t('正在读取配置…')}</p>`);
   const generation=modalGeneration;
@@ -1556,7 +1586,7 @@ async function showChatRuntime(kind) {
   try {
     const result=await api('chat-status',{conversation});
     if(generation!==commandGeneration || $('#command-panel').classList.contains('hidden'))return;
-    $('#command-panel-body').innerHTML=`<p class="form-note">${$t('按 Agent 分别显示。最近执行模型来自后端返回值，可能与修改后的配置不同；没有记录时不推测。')}</p>${result.agents.map(a=>`<section class="command-agent"><div class="card-head"><strong>${esc(nameOf(a.principal))}</strong><span class="tag">${a.engine==='native'?$t('AGT 内置'):esc(a.engine)}</span></div><dl class="resource-details"><dt>${$t('启用状态')}</dt><dd>${a.enabled?$t('已启用'):$t('已停用')}</dd><dt>${$t('配置模型')}</dt><dd>${esc(a.configured_model || $t('沿用外部引擎默认配置'))}</dd><dt>${$t('最近执行模型')}</dt><dd>${esc(a.last_run?.reported_model || $t('后端尚未报告'))}</dd><dt>${$t('最近执行')}</dt><dd>${esc(a.last_run ? stateNames[a.last_run.state] || a.last_run.state : $t('暂无记录'))}</dd>${a.harness?`<dt>Harness</dt><dd>${esc(a.harness)}</dd>`:''}</dl>${a.harness?`<button class="secondary" type="button" data-command-harness="${esc(a.harness)}">${$t('编辑共享环境…')}</button><p class="form-note">${$t('修改默认配置只影响新会话；已有会话保留配置快照。')}</p>`:''}</section>`).join('') || `<p class="form-note">${$t('本会话暂无已配置运行设置的 Agent。')}</p>`}`;
+    $('#command-panel-body').innerHTML=`<p class="form-note">${$t('按 Agent 分别显示。最近执行模型来自后端返回值，可能与修改后的配置不同；没有记录时不推测。')}</p>${result.agents.map(a=>`<section class="command-agent"><div class="card-head"><strong>${esc(nameOf(a.principal))}</strong><span class="engine-pill">${a.engine==='native'?$t('AGT 内置'):esc(engineName(a.engine))}</span></div><dl class="resource-details"><dt>${$t('启用状态')}</dt><dd>${a.enabled?$t('已启用'):$t('已停用')}</dd><dt>${$t('配置模型')}</dt><dd>${esc(a.configured_model || $t('沿用外部引擎默认配置'))}</dd><dt>${$t('最近执行模型')}</dt><dd>${esc(a.last_run?.reported_model || $t('后端尚未报告'))}</dd><dt>${$t('最近执行')}</dt><dd>${esc(a.last_run ? stateNames[a.last_run.state] || a.last_run.state : $t('暂无记录'))}</dd>${a.harness?`<dt>Harness</dt><dd>${esc(a.harness)}</dd>`:''}</dl>${a.harness?`<button class="secondary" type="button" data-command-harness="${esc(a.harness)}">${$t('编辑共享环境…')}</button><p class="form-note">${$t('修改默认配置只影响新会话；已有会话保留配置快照。')}</p>`:''}</section>`).join('') || `<p class="form-note">${$t('本会话暂无已配置运行设置的 Agent。')}</p>`}`;
     $$('[data-command-harness]').forEach(b=>b.onclick=()=>showHarnessEdit(b.dataset.commandHarness));
   } catch(e) {if(generation===commandGeneration && !$('#command-panel').classList.contains('hidden')){$('#command-panel-body').innerHTML='';commandPanelError(e);}}
 }
@@ -1586,7 +1616,10 @@ async function showHarnessCommand(kind) {
       const executionLabels={preparing:$t('准备中'),running:$t('执行中'),canceling:$t('正在停止'),reconciling:$t('正在恢复'),succeeded:$t('已完成'),failed:$t('已失败 · 可继续'),canceled:$t('已确认停止 · 可继续'),interrupted:$t('引擎已中断 · 可继续'),needs_review:$t('需要处理')};
       const canCancelExecution=['preparing','running','canceling'].includes(session.execution?.state);
       const executionLabel=executionLabels[session.execution?.state] || (session.busy?$t('暂不可用'):$t('就绪'));
-      const info=`<div class="harness-session-summary"><strong>${esc(session.title||$t('未命名执行会话'))}</strong><span class="tag">${esc(executionLabel)}</span><details class="session-metadata"><summary>${$t('连接详情')}</summary><dl class="resource-details"><dt>Harness</dt><dd>${esc(session.harness)}</dd><dt>${$t('项目目录')}</dt><dd>${esc(session.config.working_directory)}</dd><dt>Session ID</dt><dd>${esc(session.session_id||$t('首次执行时由 Codex 生成'))}</dd></dl></details></div>`;
+      const worktreePill=session.worktree?worktreeBadge(session.worktree):'';
+      const harnessEngine=items('harness').find(h=>ref(h)===session.harness)?.engine;
+      const enginePill=harnessEngine?`<span class="engine-pill">${esc(engineName(harnessEngine))}</span>`:'';
+      const info=`<div class="harness-session-summary"><strong>${esc(session.title||$t('未命名执行会话'))}</strong><span class="meta-pills">${enginePill}<span class="tag">${esc(executionLabel)}</span>${worktreePill}</span><details class="session-metadata"><summary>${$t('连接详情')}</summary><dl class="resource-details"><dt>Harness</dt><dd>${esc(session.harness)}</dd><dt>${$t('项目目录')}</dt><dd>${esc(session.config.working_directory)}</dd><dt>Session ID</dt><dd>${esc(session.session_id||$t('首次执行时由引擎生成'))}</dd></dl></details></div>`;
       $('#harness-detail').innerHTML=info+`<div class="form-actions"><button id="harness-status-refresh" class="secondary" type="button">${$t('刷新状态')}</button></div>`;
       $('#harness-status-refresh').onclick=load;
       if(session.execution?.state==='needs_review') $('#harness-detail').insertAdjacentHTML('beforeend',`<p class="form-note" role="status">${$t('上次执行结果无法确认。请检查原 Codex 线程和项目改动，确认旧执行已停止后使用 /new 开始新上下文。不会自动重做旧任务。')}</p><button id="harness-new-context" class="secondary" type="button">${$t('开始新上下文…')}</button>`);
@@ -1600,9 +1633,9 @@ async function showHarnessCommand(kind) {
         const selected=models.some(m=>m.model===session.config.model)?session.config.model:(models.find(m=>m.isDefault)||models[0]).model;
         $('#harness-detail').insertAdjacentHTML('beforeend',`<form id="harness-model-form">${field($t('模型'),`<select name="model">${options(models.map(m=>[m.model,m.displayName||m.model]),selected)}</select>`)}<p id="harness-model-description" class="form-note"></p>${field($t('思考档位'),'<select name="effort"></select>')}<p class="form-note">${$t('当前设置：{0} · {1}。保存仅影响此 Agent 在本聊天中的后续执行，保留 Session ID。', [esc(session.config.model||$t('Codex 默认')), esc(session.config.reasoning_effort||$t('默认档位'))])}</p><div class="form-actions"><button class="primary" type="submit" ${session.busy?'disabled':''}>${$t('应用到本会话')}</button></div><p id="harness-feedback" role="status" class="form-note"></p></form>`);
         const model=$('#harness-model-form [name=model]'),effort=$('#harness-model-form [name=effort]');
-        const update=()=>{const m=models.find(m=>m.model===model.value);$('#harness-model-description').textContent=m.description||'';effort.innerHTML=options(m.supportedReasoningEfforts.map(e=>[e.reasoningEffort,e.reasoningEffort]),m.model===session.config.model?session.config.reasoning_effort||m.defaultReasoningEffort:m.defaultReasoningEffort);};
+        const update=()=>{const m=models.find(m=>m.model===model.value);$('#harness-model-description').textContent=m.description||'';const list=m.supportedReasoningEfforts||[];effort.disabled=!list.length;effort.innerHTML=list.length?options(list.map(e=>[e.reasoningEffort,e.reasoningEffort]),m.model===session.config.model?session.config.reasoning_effort||m.defaultReasoningEffort:m.defaultReasoningEffort):`<option value="">${$t('沿用默认')}</option>`;};
         model.onchange=update;update();
-        $('#harness-model-form').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button');button.disabled=true;try{await operate('configure',{model:model.value,effort:effort.value});if(active()){$('#harness-feedback').textContent=$t('已保存，下次执行使用新设置。');}}catch(e){if(active())$('#harness-feedback').textContent=errorText(e);}finally{if(active())button.disabled=false;}};
+        $('#harness-model-form').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button');button.disabled=true;try{await operate('configure',{model:model.value,...(effort.value?{effort:effort.value}:{})});if(active()){$('#harness-feedback').textContent=$t('已保存，下次执行使用新设置。');}}catch(e){if(active())$('#harness-feedback').textContent=errorText(e);}finally{if(active())button.disabled=false;}};
       } else if(kind==='rename') {
         $('#harness-detail').insertAdjacentHTML('beforeend',`<form id="harness-rename-form">${field($t('会话名称'),`<input name="title" value="${esc(session.title)}" maxlength="80" required>`,$t('同步到 Codex 的会话名称；不会修改聊天名称或 Session ID。'))}<div class="form-actions"><button class="primary" ${session.busy?'disabled':''}>${$t('保存名称')}</button></div><p id="harness-feedback" role="status" class="form-note"></p></form>`);
         $('#harness-rename-form').onsubmit=async e=>{e.preventDefault();const b=e.currentTarget.querySelector('button');b.disabled=true;try{await operate('rename',{title:e.currentTarget.elements.title.value});if(active())await load();}catch(e){if(active()){$('#harness-feedback').textContent=errorText(e);b.disabled=false;}}};
@@ -1616,7 +1649,18 @@ async function showHarnessCommand(kind) {
         $('#harness-detail').insertAdjacentHTML('beforeend',`<p class="form-note">${$t('来自此 Harness 项目和运行账户的 Codex 配置。')}</p><div class="harness-capability-list">${rows.map(r=>`<section><strong>${esc(r.name)}</strong><p>${esc(kind==='skills'?r.description||'':$t('认证：{0} · 工具：{1}', [r.authStatus||$t('未报告'), Object.keys(r.tools||{}).length]))}</p></section>`).join('')||`<p class="form-note">${$t('未发现可用项目。')}</p>`}</div>`);
         if(kind==='skills'&&data.data.some(d=>d.errors?.length))$('#harness-detail').insertAdjacentHTML('beforeend',`<p class="form-note">${$t('部分 Skills 读取失败，请检查 Codex 项目配置。')}</p>`);
       } else {
-        $('#harness-detail').insertAdjacentHTML('beforeend',`<dl class="resource-details"><dt>${$t('模型设置')}</dt><dd>${esc(session.config.model||$t('Codex 默认'))}</dd><dt>${$t('思考档位')}</dt><dd>${esc(session.config.reasoning_effort||$t('默认'))}</dd><dt>${$t('文件权限')}</dt><dd>${session.config.sandbox==='read_only'?$t('只读'):$t('工作区可写')}</dd><dt>${$t('权限升级')}</dt><dd>${$t('不自动批准')}</dd></dl><p class="form-note">${$t('这是此会话保存的配置快照。修改 Harness 默认配置只影响新会话。')}</p>`);
+        const canClean=session.worktree && !session.busy && !session.worktree.dirty;
+        $('#harness-detail').insertAdjacentHTML('beforeend',`<dl class="resource-details"><dt>${$t('模型设置')}</dt><dd>${esc(session.config.model||$t('Codex 默认'))}</dd><dt>${$t('思考档位')}</dt><dd>${esc(session.config.reasoning_effort||$t('默认'))}</dd><dt>${$t('文件权限')}</dt><dd>${session.config.sandbox==='read_only'?$t('只读'):$t('工作区可写')}</dd>${session.worktree?`<dt>${$t('隔离分支')}</dt><dd>${esc(session.worktree.branch)}${session.worktree.dirty?$t('（有未提交改动）'):''}</dd><dt>${$t('Worktree 路径')}</dt><dd>${esc(session.worktree.path)}</dd>`:''}<dt>${$t('权限升级')}</dt><dd>${$t('不自动批准')}</dd></dl>${session.worktree?`<div class="form-actions"><button id="harness-cleanup-worktree" class="secondary" type="button" ${canClean?'':'disabled'}>${$t('清理 Worktree')}</button></div><p class="form-note">${session.worktree.dirty?$t('当前 Worktree 有未提交改动，请先提交或丢弃改动后再清理。'):$t('仅移除 Worktree 目录，Git 分支与提交记录会保留供核查与合并。')}</p><p id="harness-feedback" role="status" class="form-note"></p>`:''}<p class="form-note">${$t('这是此会话保存的配置快照。修改 Harness 默认配置只影响新会话。')}</p>`);
+        $('#harness-cleanup-worktree')?.addEventListener('click',async()=>{
+          const button=$('#harness-cleanup-worktree');
+          button.disabled=true;
+          try {
+            await operate('cleanup-worktree');
+            if(active()) await load();
+          } catch(e) {
+            if(active()) { $('#harness-feedback').textContent=errorText(e); button.disabled=false; }
+          }
+        });
       }
     }catch(e){if(active())$('#harness-detail').innerHTML=`<p class="form-note" role="alert">${esc(errorText(e))}</p>`;}
   };
@@ -1628,7 +1672,7 @@ async function showHarnessResourceSessions(reference) {
   try{
     const records=await api('harness',{operation:'resource-sessions',reference});
     if(generation!==modalGeneration||!$('#modal').open)return;
-    $('#modal-body').innerHTML=`<p class="form-note">${$t('{0} · 仅展示你仍在其中的聊天。旧记录保留各自配置。', [esc(reference)])}</p><div class="harness-capability-list">${records.map(s=>`<section><strong>${esc(s.title||nameOf(s.principal))}</strong><p>${esc(s.config.model||$t('Codex 默认'))} · ${esc(s.config.working_directory)}</p><p class="session-id">${esc(s.session_id||$t('尚未执行'))}</p><button class="secondary" data-harness-chat="${esc(s.conversation)}">${$t('打开聊天')}</button></section>`).join('')||`<p class="form-note">${$t('尚无可见执行会话。在聊天中使用 /model 或发送消息后会建立记录。')}</p>`}</div>`;
+    $('#modal-body').innerHTML=`<p class="form-note">${$t('{0} · 仅展示你仍在其中的聊天。旧记录保留各自配置。', [esc(reference)])}</p><div class="harness-capability-list">${records.map(s=>`<section><strong>${esc(s.title||nameOf(s.principal))}</strong><p class="meta-pills">${esc(s.config.model||$t('引擎默认'))}${s.worktree?worktreeBadge(s.worktree):`<span>${esc(s.config.working_directory)}</span>`}</p><p class="session-id">${esc(s.session_id||$t('尚未执行'))}</p><button class="secondary" data-harness-chat="${esc(s.conversation)}">${$t('打开聊天')}</button></section>`).join('')||`<p class="form-note">${$t('尚无可见执行会话。在聊天中使用 /model 或发送消息后会建立记录。')}</p>`}</div>`;
     $$('[data-harness-chat]').forEach(b=>b.onclick=async()=>{closeModal();switchPage('chat');await conversations();await selectConversation(b.dataset.harnessChat);});
   }catch(e){if(generation===modalGeneration)modalError(e);}
 }

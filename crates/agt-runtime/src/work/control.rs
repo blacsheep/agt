@@ -565,12 +565,12 @@ pub(super) fn blocked(
 }
 pub(super) fn view(home: &Path, store: &ScheduleStore, item: &WorkItem) -> Result<Value> {
     let mut value = serde_json::to_value(item)?;
-    value["execution_status"] = if matches!(item.state, WorkState::Running { .. })
-        && item.cancellation_requested.is_some()
-    {
-        json!("canceling")
-    } else {
-        value["state"].clone()
+    value["execution_status"] = match (&item.state, &item.resolution) {
+        (WorkState::OutcomeUnknown { .. }, Some(resolution)) => json!(resolution.outcome),
+        (WorkState::Running { .. }, _) if item.cancellation_requested.is_some() => {
+            json!("canceling")
+        }
+        _ => value["state"].clone(),
     };
     if let Some(round) = store.discussion(&item.request.discussion)? {
         value["discussion_expires_at"] = json!(round.expires_at);
@@ -584,6 +584,9 @@ pub(super) fn view(home: &Path, store: &ScheduleStore, item: &WorkItem) -> Resul
 
     value["execution_policy"] =
         serde_json::to_value(super::execution_policy::get(&store.connection, &item.id)?)?;
+    if let Some(wt) = crate::HarnessSessions::open(home)?.worktree(&format!("work:{}", item.id))? {
+        value["worktree"] = serde_json::to_value(wt)?;
+    }
     value["report"] = super::reporting::status(&store.connection, &item.id)?;
     if item.state == WorkState::Queued {
         value["blocked_reason"] = json!(blocked(home, store, item, &item.request.assignee)?.or(

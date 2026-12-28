@@ -490,7 +490,7 @@ button:focus-visible, a:focus-visible {
 }
 #chat-commands[aria-expanded=true], #chat-tasks[aria-expanded=true] {
   background: var(--accent-fill, var(--accent));
-  color: var(--i-ffffff, #fff);
+  color: var(--accent-ink);
   border-color: var(--accent-fill, var(--accent));
 }
 #chat-commands:disabled {
@@ -946,9 +946,9 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 .command-panel-nav button[aria-current=page] {
-  background: var(--s-2458cc, #2458cc);
-  color: var(--i-ffffff, #fff);
-  border-color: var(--s-2458cc, #2458cc);
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+  border-color: var(--accent-fill);
 }
 
 /* ======== Tasks ======== */
@@ -2257,55 +2257,65 @@ button:disabled {
   --s-cf4d51: #c23d42;
   --s-d8dfe8: #2a3647;
   --s-e7f4ed: #162e21;
-  --s-e9edf4: #161f2d;
-  --s-edf0f4: #192029;
-  --s-edf0f5: #171e2a;
-  --s-f1f3f8: #141a29;
-  --s-f5f6f8: #181c23;
-  --s-f6f7fa: #141825;
+  --s-e9edf4: #18181c;
+  --s-edf0f4: #1b1b20;
+  --s-edf0f5: #1a1a1f;
+  --s-f1f3f8: #151519;
+  --s-f5f6f8: #18181c;
+  --s-f6f7fa: #141418;
+  --s-f3f5f9: #1a1a1f;
+  --s-f3f5f7: #1a1a1f;
+  --s-f8faff: #1a1a20;
+  --s-eef2f650: rgba(255, 255, 255, 0.05);
   --s-fff2dc: #2e2516;
   --s-fff2ef: #271713;
   --s-fff6e7: #2a2214;
   --s-ffffff: #20272f;
 }
-/* ======== Studio design system ========
-   Calm workspace: light canvas, white surfaces, borders only where they separate, indigo as the
-   single signature colour, and a fixed colour per identity. Components below own their styling;
-   specialised panels further down pick these tokens up through the legacy aliases. */
+/* ======== Studio monochrome design system ========
+   Apple HIG calm vibrancy, Linear achromatic luminance hierarchy, and Vercel Geist
+   hairline precision. Pure grayscale carries structure; semantic hues and identity tones
+   appear strictly as quiet signals. */
 :root {
-  --canvas: #f4f5f8;
+  --canvas: #f6f6f7;
   --surface: #ffffff;
-  --surface-2: #f8f9fb;
-  --hover: #eef0f4;
-  --selected: #e9eafd;
-  --text: #1f2329;
-  --text-2: #5b6270;
-  --text-3: #646b78;
-  --border: #e4e6eb;
-  --border-strong: #d2d6de;
-  --control-border: #868e9c;
-  --accent: #4c52d4;
-  --accent-fill: #4c52d4;
-  --accent-strong: #3f45c4;
-  --accent-soft: #eef0fd;
-  --accent-soft-2: #dfe2fb;
-  --accent-text: #3f45c4;
-  --brand-gradient: linear-gradient(135deg, #5b5ff0 0%, #8a4fe0 100%);
-  --success: #1a7550;
-  --success-soft: #e4f4ec;
-  --warning: #9a5b00;
-  --warning-soft: #fdf1dc;
-  --danger: #b83434;
-  --danger-soft: #fdecec;
-  --rail-bg: #eceef3;
-  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
-  --shadow-md: 0 6px 20px rgba(16, 24, 40, 0.08);
-  --shadow-lg: 0 18px 48px rgba(16, 24, 40, 0.18);
+  --surface-2: #f4f4f5;
+  --surface-glass: rgba(255, 255, 255, 0.82);
+  --hover: #ededf0;
+  --selected: #e7e7ec;
+  --text: #111113;
+  --text-2: #52525b;
+  --text-3: #63636c;
+  --border: rgba(17, 17, 19, 0.08);
+  --border-strong: rgba(17, 17, 19, 0.14);
+  --control-border: #767680;
+  --accent: #18181b;
+  --accent-fill: #18181b;
+  --accent-ink: #ffffff;
+  --accent-strong: #09090b;
+  --accent-soft: #f0f0f3;
+  --accent-soft-2: #e2e2e7;
+  --accent-text: #18181b;
+  --user-bubble: #18181b;
+  --user-bubble-ink: #ffffff;
+  --user-bubble-border: #18181b;
+  --brand-gradient: linear-gradient(135deg, #27272a 0%, #09090b 100%);
+  --ring-gradient: conic-gradient(from 0deg, #18181b 0%, #71717a 42%, #e4e4e7 68%, #18181b 100%);
+  --success: #166534;
+  --success-soft: #edf7f0;
+  --warning: #92400e;
+  --warning-soft: #faf3e5;
+  --danger: #b42318;
+  --danger-soft: #fbeeed;
+  --rail-bg: #f1f1f3;
+  --shadow-sm: 0 0 0 1px rgba(17, 17, 19, 0.05), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 0 0 1px rgba(17, 17, 19, 0.06), 0 8px 24px -4px rgba(0, 0, 0, 0.08), 0 2px 6px -2px rgba(0, 0, 0, 0.04);
+  --shadow-lg: 0 0 0 1px rgba(17, 17, 19, 0.08), 0 24px 60px -12px rgba(0, 0, 0, 0.18);
   --r-sm: 6px;
   --r-md: 10px;
   --r-lg: 14px;
-  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   /* Legacy names used by the specialised panels. */
   --bg: var(--canvas);
   --paper: var(--surface);
@@ -2323,34 +2333,40 @@ button:disabled {
   color: var(--text);
 }
 :root[data-theme=dark] {
-  --canvas: #111318;
-  --surface: #191c23;
-  --surface-2: #1e2129;
-  --hover: #242832;
-  --selected: #262a4f;
-  --text: #e7e9ee;
-  --text-2: #a7adba;
-  --text-3: #8e95a3;
-  --border: #2a2e38;
-  --border-strong: #383d49;
-  --control-border: #6c7383;
-  --accent: #9298ff;
-  --accent-fill: #5960e0;
-  --accent-strong: #a9aeff;
-  --accent-soft: #232750;
-  --accent-soft-2: #2d3266;
-  --accent-text: #a5aaff;
-  --brand-gradient: linear-gradient(135deg, #6066f2 0%, #9a5ee8 100%);
+  --canvas: #0a0a0c;
+  --surface: #121215;
+  --surface-2: #18181c;
+  --surface-glass: rgba(18, 18, 21, 0.82);
+  --hover: #1f1f24;
+  --selected: #27272e;
+  --text: #f4f4f5;
+  --text-2: #a1a1aa;
+  --text-3: #8e8e98;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --control-border: #6e6e78;
+  --accent: #f4f4f5;
+  --accent-fill: #ededf0;
+  --accent-ink: #0f0f12;
+  --accent-strong: #ffffff;
+  --accent-soft: #202026;
+  --accent-soft-2: #2f2f37;
+  --accent-text: #f4f4f5;
+  --user-bubble: #232329;
+  --user-bubble-ink: #f4f4f5;
+  --user-bubble-border: rgba(255, 255, 255, 0.1);
+  --brand-gradient: linear-gradient(135deg, #f4f4f5 0%, #a1a1aa 100%);
+  --ring-gradient: conic-gradient(from 0deg, #f4f4f5 0%, #71717a 42%, #27272a 70%, #f4f4f5 100%);
   --success: #4cc38a;
-  --success-soft: #16301f;
-  --warning: #e7a94a;
-  --warning-soft: #33280f;
+  --success-soft: #13261b;
+  --warning: #e5a94c;
+  --warning-soft: #292011;
   --danger: #f07a7a;
-  --danger-soft: #3a1b1d;
-  --rail-bg: #0d0f13;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.6);
+  --danger-soft: #2e1718;
+  --rail-bg: #0e0e11;
+  --shadow-sm: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-md: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px -4px rgba(0, 0, 0, 0.55);
+  --shadow-lg: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 24px 64px -12px rgba(0, 0, 0, 0.72);
 }
 
 /* Identity tones: every person and Agent keeps one colour everywhere. */
@@ -2437,7 +2453,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .primary {
   background: var(--accent-fill);
   border: 1px solid var(--accent-fill);
-  color: #fff;
+  color: var(--accent-ink);
   box-shadow: var(--shadow-sm);
 }
 .primary:hover:not(:disabled) {
@@ -2445,8 +2461,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
   border-color: var(--accent-strong);
 }
 :root[data-theme=dark] .primary:hover:not(:disabled) {
-  background: #4b52d4;
-  border-color: #4b52d4;
+  background: #ffffff;
+  border-color: #ffffff;
 }
 .secondary, .quiet {
   background: var(--surface);
@@ -2527,7 +2543,7 @@ button:disabled, .chat-actions button:disabled {
 }
 .avatar.user {
   background: var(--accent-fill);
-  color: #fff;
+  color: var(--accent-ink);
 }
 .live-dot {
   width: 7px;
@@ -2549,15 +2565,15 @@ button:disabled, .chat-actions button:disabled {
 }
 .empty::before {
   content: "";
-  width: 56px;
-  height: 56px;
+  width: 52px;
+  height: 52px;
   margin-bottom: 10px;
-  border-radius: 18px;
+  border-radius: 16px;
   background: var(--brand-gradient);
-  opacity: .9;
-  box-shadow: 0 10px 30px rgba(91, 95, 240, 0.28);
-  -webkit-mask: radial-gradient(circle at 50% 50%, transparent 11px, #000 12px);
-  mask: radial-gradient(circle at 50% 50%, transparent 11px, #000 12px);
+  opacity: .92;
+  box-shadow: var(--shadow-md);
+  -webkit-mask: radial-gradient(circle at 50% 50%, transparent 10px, #000 11px);
+  mask: radial-gradient(circle at 50% 50%, transparent 10px, #000 11px);
 }
 .empty.compact::before {
   display: none;
@@ -2604,8 +2620,8 @@ button:disabled, .chat-actions button:disabled {
   flex: 0 0 36px;
   width: 36px;
   height: 36px;
-  border-radius: 11px;
-  box-shadow: 0 6px 16px rgba(91, 95, 240, 0.35);
+  border-radius: 10px;
+  box-shadow: var(--shadow-sm);
 }
 .brand-light {
   margin-left: 2px;
@@ -2760,13 +2776,18 @@ main {
   min-height: 100dvh;
 }
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   min-height: 52px;
   padding: 0 20px;
-  background: var(--surface);
+  background: var(--surface-glass);
+  -webkit-backdrop-filter: saturate(180%) blur(16px);
+  backdrop-filter: saturate(180%) blur(16px);
   border-bottom: 1px solid var(--border);
 }
 .topbar-location {
@@ -2777,8 +2798,9 @@ main {
 }
 .breadcrumb strong {
   color: var(--text);
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
+  letter-spacing: -.015em;
 }
 .top-actions {
   display: flex;
@@ -3351,13 +3373,18 @@ main {
   flex-shrink: 0;
 }
 .chat-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
-  min-height: 60px;
-  padding: 10px 20px;
-  background: var(--surface);
+  min-height: 56px;
+  padding: 9px 20px;
+  background: var(--surface-glass);
+  -webkit-backdrop-filter: saturate(180%) blur(16px);
+  backdrop-filter: saturate(180%) blur(16px);
   border-bottom: 1px solid var(--border);
 }
 .chat-head > #chat-head {
@@ -3500,8 +3527,9 @@ main {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  flex: 1;
   min-width: 0;
-  max-width: min(78%, 720px);
+  max-width: min(100%, 780px);
 }
 .message-meta {
   display: flex;
@@ -3512,27 +3540,31 @@ main {
   font-size: 12.5px;
 }
 .message-meta span {
-  color: var(--tone, var(--text-2));
+  color: var(--tone, var(--text));
   font-weight: 600;
+  letter-spacing: -.01em;
 }
 .message-meta time {
   color: var(--text-3);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
+/* Agent messages read like a clean editorial document stream directly on the canvas. */
 .bubble {
   max-width: 100%;
-  padding: 10px 14px;
-  border-radius: 4px 16px 16px 16px;
-  background: var(--surface);
+  padding: 2px 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   font-size: 14px;
-  line-height: 1.7;
+  line-height: 1.72;
+  letter-spacing: -.005em;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 .message.grouped .bubble {
-  border-top-left-radius: 16px;
+  border-top-left-radius: 0;
 }
 .message.own {
   flex-direction: row-reverse;
@@ -3541,19 +3573,23 @@ main {
   display: none;
 }
 .message.own .message-content {
+  flex: 0 1 auto;
   align-items: flex-end;
+  max-width: min(76%, 680px);
 }
 .message.own .message-meta span {
   display: none;
 }
 .message.own .bubble {
-  border-radius: 16px 4px 16px 16px;
-  background: var(--accent-fill);
-  color: #fff;
-  box-shadow: 0 2px 8px rgba(76, 82, 212, 0.22);
+  padding: 9px 14px;
+  border: 1px solid var(--user-bubble-border);
+  border-radius: 14px 4px 14px 14px;
+  background: var(--user-bubble);
+  color: var(--user-bubble-ink);
+  box-shadow: var(--shadow-sm);
 }
 .message.own.grouped .bubble {
-  border-top-right-radius: 16px;
+  border-top-right-radius: 14px;
 }
 .bubble.md {
   white-space: normal;
@@ -3584,10 +3620,10 @@ main {
   font-size: 12.5px;
 }
 .bubble.md pre {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
   overflow-x: auto;
   line-height: 1.55;
   white-space: pre;
@@ -3597,31 +3633,37 @@ main {
   background: none;
 }
 .bubble.md blockquote {
-  padding-left: 10px;
-  border-left: 3px solid var(--border-strong);
+  padding-left: 12px;
+  border-left: 2px solid var(--border-strong);
   color: var(--text-2);
 }
 .bubble.md a {
-  color: var(--accent-text);
+  color: var(--text);
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration-color: var(--control-border);
+  text-underline-offset: 3px;
+}
+.bubble.md a:hover {
+  text-decoration-color: var(--text);
 }
 .bubble.md hr {
-  margin: 10px 0;
+  margin: 12px 0;
   border: 0;
   border-top: 1px solid var(--border);
 }
 .message.own .bubble.md code, .message.own .bubble.md pre {
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: var(--user-bubble-ink);
 }
 .message.own .bubble.md a {
-  color: #fff;
+  color: var(--user-bubble-ink);
+  text-decoration-color: currentColor;
 }
 .message.own .bubble.md blockquote {
-  border-left-color: rgba(255, 255, 255, 0.5);
-  color: rgba(255, 255, 255, 0.92);
+  border-left-color: rgba(255, 255, 255, 0.45);
+  color: var(--user-bubble-ink);
+  opacity: .9;
 }
 .bubble.deleted {
   background: transparent;
@@ -3940,13 +3982,13 @@ main {
   background: var(--danger-soft);
   color: var(--danger);
 }
-/* Signature: a turning ring around an Agent that is thinking or replying. */
+/* Signature: a monochrome watch-sweep ring around an Agent that is thinking or replying. */
 .presence-card:has(.presence-state[data-tone=active]) .presence-avatar::after {
   content: "";
   position: absolute;
   inset: -3px;
   border-radius: 50%;
-  background: conic-gradient(from 0deg, #5b5ff0, #8a4fe0, #22b8cf, #5b5ff0);
+  background: var(--ring-gradient);
   -webkit-mask: radial-gradient(circle, transparent 15px, #000 16px);
   mask: radial-gradient(circle, transparent 15px, #000 16px);
   animation: agt-ring 1.6s linear infinite;
@@ -4547,7 +4589,7 @@ dialog::backdrop {
   }
 }
 
-/* Blue literals from the earlier palette follow the indigo accent in both themes. */
+/* Neutralise earlier blue literals into the monochrome design system in both themes. */
 :root {
   --i-607187: var(--text-2);
   --i-1b479e: var(--accent-text);
@@ -4568,13 +4610,17 @@ dialog::backdrop {
   --s-eaf1ff: var(--accent-soft);
   --s-edf1f8: var(--accent-soft);
   --s-eff3ff: var(--accent-soft);
-  --s-f4f6fa: var(--accent-soft);
-  --s-f4f6fc: var(--accent-soft);
-  --s-f4f7fc: var(--accent-soft);
-  --s-f6f8fc: var(--accent-soft);
-  --s-f7f9fc: var(--accent-soft);
-  --s-f8f9fc: var(--accent-soft);
-  --s-f8fafc: var(--accent-soft);
+  --s-f4f6fa: var(--surface-2);
+  --s-f4f6fc: var(--surface-2);
+  --s-f4f7fc: var(--surface-2);
+  --s-f6f8fc: var(--surface-2);
+  --s-f7f9fc: var(--surface-2);
+  --s-f8f9fc: var(--surface-2);
+  --s-f8fafc: var(--surface-2);
+  --s-f8faff: var(--surface-2);
+  --s-f3f5f9: var(--surface-2);
+  --s-f3f5f7: var(--surface-2);
+  --s-eef2f650: var(--hover);
 }
 
 /* ======== Command palette and composer suggestions ======== */
@@ -4626,7 +4672,7 @@ dialog.palette {
   border-radius: 18px;
   background: var(--surface);
   color: var(--text);
-  box-shadow: var(--shadow-lg), 0 0 0 1px rgba(91, 95, 240, 0.08);
+  box-shadow: var(--shadow-lg), 0 0 0 1px var(--border-strong);
 }
 dialog.palette[open] {
   display: flex;
@@ -4721,7 +4767,7 @@ dialog.palette[open] {
 }
 [aria-selected=true] > .palette-icon {
   background: var(--accent-fill);
-  color: #fff;
+  color: var(--accent-ink);
 }
 .palette-empty {
   padding: 32px;
@@ -4835,12 +4881,12 @@ dialog.palette[open] {
 }
 .welcome-mark {
   display: block;
-  width: 52px;
-  height: 52px;
-  border-radius: 16px;
-  background-color: #6a57e8;
+  width: 50px;
+  height: 50px;
+  border-radius: 15px;
+  background-color: var(--accent-fill);
   background-image: var(--brand-gradient);
-  box-shadow: 0 12px 30px rgba(91, 95, 240, 0.3);
+  box-shadow: var(--shadow-md);
   -webkit-mask: radial-gradient(circle at 50% 50%, transparent 10px, #000 11px);
   mask: radial-gradient(circle at 50% 50%, transparent 10px, #000 11px);
   animation: welcome-float 6s ease-in-out infinite;
@@ -4994,7 +5040,7 @@ dialog.palette[open] {
   position: absolute;
   inset: -4px;
   border-radius: 17px;
-  background: conic-gradient(from 0deg, #5b5ff0, #8a4fe0, #22b8cf, #5b5ff0);
+  background: var(--ring-gradient);
   -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   padding: 2px;
@@ -5423,7 +5469,7 @@ dialog.agent-sheet::backdrop {
   inset: -8px;
   padding: 3px;
   border-radius: 28px;
-  background: conic-gradient(from 0deg, #5b5ff0, #8a4fe0, #22b8cf, #5b5ff0);
+  background: var(--ring-gradient);
   -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   animation: agt-ring 2.4s linear infinite;
@@ -5929,7 +5975,7 @@ dialog.agent-sheet::backdrop {
   border-radius: 12px;
 }
 .onboarding-step.current {
-  border-color: var(--accent-fill, var(--accent));
+  border-color: var(--border-strong);
   background: var(--accent-light);
 }
 .onboarding-step.later {
@@ -5949,7 +5995,7 @@ dialog.agent-sheet::backdrop {
 .onboarding-step.current .onboarding-index {
   border-color: transparent;
   background: var(--accent-fill, var(--accent));
-  color: #fff;
+  color: var(--accent-ink);
 }
 .onboarding-step.done .onboarding-index {
   border-color: transparent;
@@ -6060,4 +6106,205 @@ dialog.agent-sheet::backdrop {
 .settings-nav .settings-nav-sub {
   padding-left: 28px;
   font-size: 13px;
+}
+
+/* ======== Minimalist monochrome polish: icons, preferences popover, badges ======== */
+.ui-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.palette-trigger .ui-icon, .palette-search .ui-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--text-3);
+}
+.refresh-button {
+  min-width: 32px;
+  width: 32px;
+  padding: 0;
+  background: var(--surface);
+  border-color: var(--control-border);
+}
+.refresh-button .ui-icon {
+  width: 15px;
+  height: 15px;
+}
+.topbar-prefs {
+  position: relative;
+}
+.topbar-prefs > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.topbar-prefs > summary::-webkit-details-marker {
+  display: none;
+}
+.topbar-prefs[open] > summary {
+  background: var(--hover);
+  color: var(--text);
+}
+.prefs-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  display: grid;
+  gap: 10px;
+  min-width: 224px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+.prefs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.prefs-row .theme-select {
+  min-width: 112px;
+}
+.prefs-popover .debug-toggle {
+  justify-content: space-between;
+  width: 100%;
+  cursor: pointer;
+}
+.section-heading h1, .welcome-hero h2 {
+  letter-spacing: -.028em;
+}
+.count, .unread-badge, .team-pulse strong, .metric-row strong {
+  font-variant-numeric: tabular-nums;
+}
+/* Lightweight monochrome engine & Git worktree badges. */
+.meta-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.engine-pill, .worktree-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 1px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.65;
+  white-space: nowrap;
+}
+.engine-pill {
+  font-family: var(--font);
+  letter-spacing: -.005em;
+}
+.worktree-pill {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.worktree-pill svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.worktree-pill.dirty {
+  border-color: var(--warning);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.worktree-pill.dirty::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+}
+.agent-card .card-head small .engine-pill {
+  vertical-align: middle;
+}
+.work-row .worktree-pill {
+  justify-self: start;
+  margin-top: 2px;
+}
+@media (max-width: 760px) {
+  .topbar-prefs .prefs-popover {
+    right: -4px;
+  }
+}
+
+/* ix-structured-declutter */
+.ix-hull rect {
+  fill: color-mix(in srgb, var(--surface) 42%, transparent);
+  stroke: var(--border-strong);
+  stroke-width: 1.25;
+  stroke-dasharray: 5 6;
+  opacity: .55;
+}
+.ix-hull.secondary rect {
+  fill: color-mix(in srgb, #e11d48 4%, transparent);
+  stroke: color-mix(in srgb, #e11d48 35%, var(--border-strong));
+}
+.ix-hull text {
+  fill: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  pointer-events: none;
+}
+.ix-edge-line {
+  stroke-width: 1.25;
+  opacity: .34;
+  transition: opacity .15s ease, stroke-width .15s ease;
+}
+.ix-edge.membership .ix-edge-line {
+  opacity: .16;
+  stroke-dasharray: 3 6;
+}
+.ix-edge.focused-edge .ix-edge-line,
+.ix-edge:hover .ix-edge-line,
+.ix-edge:focus-visible .ix-edge-line,
+.ix-edge.chosen .ix-edge-line,
+.ix-edge.fresh .ix-edge-line {
+  opacity: .95;
+  stroke-width: 2;
+}
+.ix-edge-count {
+  opacity: 0;
+  transition: opacity .15s ease;
+}
+.ix-edge.focused-edge .ix-edge-count,
+.ix-edge:hover .ix-edge-count,
+.ix-edge:focus-visible .ix-edge-count,
+.ix-edge.chosen .ix-edge-count,
+.ix-edge.fresh .ix-edge-count {
+  opacity: 1;
+}
+.ix-node-caption {
+  opacity: .62;
+}
+.ix-node:hover .ix-node-caption,
+.ix-node.focused .ix-node-caption,
+.ix-node.running .ix-node-caption {
+  opacity: 1;
 }

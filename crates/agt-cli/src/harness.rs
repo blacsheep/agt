@@ -18,6 +18,12 @@ pub(crate) enum HarnessCommand {
     Skills { reference: String },
     /// Inspect engine-managed MCP servers
     Mcp { reference: String },
+    /// Internal stdio-to-HTTP MCP bridge for ACP engines without HTTP MCP support
+    #[command(hide = true)]
+    McpBridge {
+        #[arg(long)]
+        url: String,
+    },
     #[command(subcommand)]
     Session(SessionCommand),
 }
@@ -64,6 +70,10 @@ pub(crate) enum SessionCommand {
     Compact {
         id: String,
     },
+    /// Remove a clean managed Git worktree (keeps its branch and commits)
+    CleanupWorktree {
+        id: String,
+    },
 }
 pub(crate) fn dispatch(
     command: HarnessCommand,
@@ -83,6 +93,11 @@ pub(crate) fn dispatch(
             resource_operation(&reference, home, output, "skills")
         }
         HarnessCommand::Mcp { reference } => resource_operation(&reference, home, output, "mcp"),
+        HarnessCommand::McpBridge { url } => {
+            let token = std::env::var(agt_harness::STDIO_BRIDGE_TOKEN_ENV)
+                .map_err(|_| anyhow::anyhow!("missing {}", agt_harness::STDIO_BRIDGE_TOKEN_ENV))?;
+            agt_harness::run_stdio_bridge(&url, &token)
+        }
         HarnessCommand::Session(command) => {
             let store = HarnessSessions::open(home)?;
             match command {
@@ -114,6 +129,9 @@ pub(crate) fn dispatch(
                 SessionCommand::Compact { id } => {
                     store.compact(&id, &crate::signals::cancellation())?;
                     emit(&serde_json::json!({"status":"completed"}), output)
+                }
+                SessionCommand::CleanupWorktree { id } => {
+                    emit(&store.cleanup_worktree(&id)?, output)
                 }
             }
         }

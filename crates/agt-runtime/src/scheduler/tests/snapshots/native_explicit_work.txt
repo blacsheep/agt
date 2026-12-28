@@ -1,6 +1,6 @@
 # native_explicit_work
 
-## call 1: 2 messages ~622 tokens, 44 tools ~6955 tokens, request ~7637 tokens
+## call 1: 2 messages ~622 tokens, 44 tools ~6883 tokens, request ~7565 tokens
 
 ### system (~498 tokens)
 You are a helpful assistant.
@@ -52,8 +52,8 @@ Now: <time>
 - framework_memory_save (~262 tokens)
 - framework_memory_read (~92 tokens)
 - framework_memory_forget (~101 tokens)
-- framework_task_execution_policy (~274 tokens)
-- framework_task_request (~428 tokens)
+- framework_task_execution_policy (~226 tokens)
+- framework_task_request (~404 tokens)
 - framework_task_reprioritize (~156 tokens)
 - framework_task_defer (~284 tokens)
 - framework_task_cancel (~167 tokens)

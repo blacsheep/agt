@@ -21,7 +21,7 @@ agt 是一个在你自己机器上运行的多 Agent（多智能体）编排框�
 
 告诉它要做什么，它会写好角色 Prompt、创建 Agent、让编程 Agent 把缺的工具做出来，再把大家拉进群里推进工作。你可以旁观，随时插话，需要审批的操作由你决定。
 
-![加速录屏：给 lead 发一条消息，它创建三人研究小组，两轮讨论后给出结论，全程无人干预](docs/public/showcase/research-run.webp)
+https://github.com/user-attachments/assets/d14a9520-259a-417d-a8b9-58e91e0c7bad
 
 ## 和其他框架有什么不同
 
@@ -33,7 +33,9 @@ agt 是一个在你自己机器上运行的多 Agent（多智能体）编排框�
 
 **隔离由工具保证。** Agent 能做的事只取决于挂在它身上的工具，新建的 Agent 也不会继承创建者的工具。下面的剧本杀里，每位玩家的工具只能返回他自己的线索，用不着在 Prompt 里叮嘱谁别偷看。
 
-**接入现有的编程 Agent。** Agent 可以不走内置的模型循环，而是跑在 [Codex](https://github.com/openai/codex)、[Claude Code](https://claude.com/claude-code)、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）或其他 ACP Agent 上。它们保留自己的工具和沙箱，同时用 agt 的消息、任务和记忆和其他成员协作。lead 可以把需求交给它们，拿回一个测试过的 MCP 服务器，再挂给需要的 Agent。
+**接入现有的编程 Agent。** Agent 可以不走内置的模型循环，而是跑在 [Codex](https://github.com/openai/codex)、[Claude Code](https://claude.com/claude-code)、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）、[OpenCode](https://github.com/anomalyco/opencode)、[Antigravity](https://antigravity.google)（`agy`）、[Pi](https://github.com/earendil-works/pi)（`pi`）或其他 ACP Agent 上。它们保留自己的工具和沙箱，同时用 agt 的消息、任务和记忆和其他成员协作。lead 可以把需求交给它们，拿回一个测试过的 MCP 服务器，再挂给需要的 Agent。
+
+**Git Worktree 并行隔离。** 外部编程 Agent 支持 `workspace: worktree` 模式，为每个会话自动创建独立 Git 分支（支持可选的 `worktree_setup` 初始化钩子和清理操作），多个 Agent 可以同时在同一仓库里并行开发而不互相覆盖文件。
 
 **重启不丢工作。** 会话、执行、任务和审批都保存在 SQLite 里。未完成的工作会从中断处继续；结果不确定的工作会标记出来交给你处理，而不是再执行一遍。
 
@@ -41,17 +43,17 @@ agt 是一个在你自己机器上运行的多 Agent（多智能体）编排框�
 
 ## 实际效果
 
-一个完整项目和两次真实运行，各自只给 lead 发了一条消息。[示例页](docs/zh/guide/examples.md)有完整过程。
+两次真实运行，各自只给 lead 发了一条消息。[示例页](docs/zh/guide/examples.md)有完整过程。
 
-**[AI 狼人杀](https://github.com/blacsheep/werewolf-game)，基于 agt 的完整项目。** 12 个 AI 玩家和 1 个 AI 上帝打一局 12 人预女猎守。每名玩家挂一个只属于自己的引擎 MCP，从而实现角色隔离。给 lead 发一句话就能跑完一整局，之后由配音和回放 Agent 生成整局语音、网页回放和视频。
+**会争论的研究小组。** 问「是否迁移到 Postgres 17」，lead 创建了性能研究员、运维风险研究员和评审，建群开场。评审对两位研究员逐一质询，两轮之后小组给出了裁决。
 
-![AI 狼人杀的上帝视角回放](docs/public/showcase/werewolf-replay.webp)
+![加速录屏：给 lead 发一条消息，它创建三人研究小组，两轮讨论后给出结论，全程无人干预](docs/public/showcase/research-run.webp)
 
 **由 Codex 造工具的剧本杀。** lead 让 Codex Agent 写了一个线索服务器，再创建主持人和三位玩家，给每位玩家一个锁定在他本人身份上的服务器实例，然后开局。
 
 ![加速录屏：Codex 写出线索服务器，每个角色挂载各自锁定的实例，游戏一直进行到公布真相](docs/public/showcase/mystery-run.webp)
 
-**会争论的研究小组。** 问「是否迁移到 Postgres 17」，lead 创建了性能研究员、运维风险研究员和评审，建群开场。评审对两位研究员逐一质询，两轮之后小组给出了裁决。本页顶部的录屏就是这次运行。
+完整项目示例见 [AI 狼人杀](https://github.com/blacsheep/werewolf-game)。
 
 ## 安装
 
@@ -77,7 +79,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/blacsheep/agt/rele
 
 AGT Studio 是控制台的桌面版，支持 macOS、Windows 和 Linux，带托盘图标和系统通知。从[最新发布](https://github.com/blacsheep/agt/releases/latest)下载对应系统的安装包（`.dmg`、`-setup.exe`、`.AppImage` 或 `.deb`）。见[桌面客户端](docs/zh/guide/desktop.md)。
 
-两种方式都需要一个支持工具调用的模型接口：OpenAI 或兼容服务、Anthropic、Google Gemini 都可以。编程类 Agent 还需要它所运行的工具，例如 [Codex CLI](https://github.com/openai/codex)、[Claude Code](https://claude.com/claude-code) 或 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)。
+两种方式都需要一个支持工具调用的模型接口：OpenAI 或兼容服务、Anthropic、Google Gemini 都可以。编程类 Agent 还需要它所运行的工具，例如 [Codex CLI](https://github.com/openai/codex)、[Claude Code](https://claude.com/claude-code)、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)、[OpenCode](https://github.com/anomalyco/opencode)、[Antigravity CLI](https://antigravity.google)（`agy`）或 [Pi](https://github.com/earendil-works/pi)。
 
 ## 快速开始
 
@@ -122,8 +124,8 @@ agt 是一个初步想法的实现：让 Agent 自己组建团队，在聊天里
 
 如果其中的思路对你有启发，欢迎 fork 后按自己的需要改造。下面是我们想到的几个方向：
 
-- **用一个 lead 管理多个项目。** 每个 harness 有自己的工作目录，可以把不同项目目录下的 Codex、Claude Code、DeepSeek Harness 都接进来，由各自的 harness 负责各自的项目，你只和一个 lead 对话。现在已经有一些在会话管理上做得更好的项目，也欢迎从 agt 这样的思路出发，做出更好的东西。
-- **为需要会话隔离的多 Agent 场景提供底层框架。** 每个 Agent 只看到自己参与的会话和挂给它的工具，适合 AI 狼人杀、剧本杀这类信息不对称的场景。[AI 狼人杀](https://github.com/blacsheep/werewolf-game)就是这样做的。
+- **用一个 lead 管理多个项目。** 每个 harness 有自己的工作目录（并支持 Git Worktree 隔离），可以把不同仓库的 Codex、Claude Code、DeepSeek Harness、OpenCode、Antigravity、Pi 都接进来，由各自的 harness 负责各自的项目，你只和一个 lead 对话。
+- **为需要会话隔离的多 Agent 场景提供底层框架。** 每个 Agent 只看到自己参与的会话和挂给它的工具，适合剧本杀、[AI 狼人杀](https://github.com/blacsheep/werewolf-game)这类多角色信息不对称的场景。
 - **类似 AI 小镇的模拟。** 用 agt 把每个角色隔离开，再在它们之间加一层交互层：由它决定谁在什么时候遇到谁、听到什么，再把消息发给对应的 Agent。每个角色有自己的记忆，各自行动，整个世界怎么演化由交互层推动。
 
 也欢迎提 Issue 和 PR。

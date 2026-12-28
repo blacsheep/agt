@@ -199,15 +199,20 @@ impl PreparedHarness {
             sessions,
         })
     }
-    pub(super) fn fingerprint(&self, config: &HarnessConfig) -> Result<Option<String>> {
+    pub(super) fn fingerprint(
+        &self,
+        config: &HarnessConfig,
+        worktree: Option<&crate::harness_sessions::SessionWorktree>,
+    ) -> Result<Option<String>> {
         let Self {
             agent,
             config_instructions,
             tools,
             ..
         } = self;
+        let wt_key = worktree.map(|w| json!([w.repo, w.path, w.branch]));
         Ok(Some(crate::fingerprint(&serde_json::to_vec(
-            &json!({"agent":format!("{agent:?}"),"harness":config,"input_format":3,"instructions":config_instructions,"tools":tools.iter().map(|t|json!([t.name,t.input_schema])).collect::<Vec<_>>()}),
+            &json!({"agent":format!("{agent:?}"),"harness":config,"worktree":wt_key,"input_format":3,"instructions":config_instructions,"tools":tools.iter().map(|t|json!([t.name,t.input_schema])).collect::<Vec<_>>()}),
         )?)))
     }
     pub(super) fn input(
@@ -217,7 +222,7 @@ impl PreparedHarness {
         store: &RunStore,
         task: Option<&ScheduledTask>,
         session: &crate::harness_sessions::HarnessSession,
-    ) -> Result<(Option<String>, String)> {
+    ) -> Result<(Option<String>, String, HarnessConfig)> {
         let Self {
             scope,
             sessions,
@@ -230,8 +235,13 @@ impl PreparedHarness {
         let cutoff = *cutoff;
         let harness = &session.config;
         harness.validate().map_err(error)?;
-        record.request.working_directory = harness.working_directory.clone();
-        record.config_fingerprint = self.fingerprint(harness)?;
+        let worktree = sessions.ensure_worktree(session).map_err(error)?;
+        let mut effective = harness.clone();
+        if let Some(wt) = &worktree {
+            effective.working_directory = std::path::PathBuf::from(&wt.path);
+        }
+        record.request.working_directory = effective.working_directory.clone();
+        record.config_fingerprint = self.fingerprint(harness, worktree.as_ref())?;
         let session_db = &sessions.db;
         let saved: Option<(Option<String>, i64, String)> = session_db
             .query_row(
@@ -303,6 +313,6 @@ impl PreparedHarness {
                 "external input exceeds 1 MiB; reset context or shorten the request",
             ));
         }
-        Ok((thread, input))
+        Ok((thread, input, effective))
     }
 }

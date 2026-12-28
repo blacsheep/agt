@@ -1387,6 +1387,8 @@ fn external_fixture() -> (tempfile::TempDir, ToolService, String) {
                 args: Vec::new(),
                 auth_method: None,
                 inherit_mcp_servers: true,
+                workspace: Default::default(),
+                worktree_setup: None,
             },
             true,
         )
@@ -1428,6 +1430,8 @@ fn deepseek_harness_agent_replies_through_acp_and_resumes_its_session() {
                 args: Vec::new(),
                 auth_method: None,
                 inherit_mcp_servers: true,
+                workspace: Default::default(),
+                worktree_setup: None,
             },
             true,
         )
@@ -1545,6 +1549,8 @@ fn claude_code_agent_replies_and_resumes_its_session() {
                 args: Vec::new(),
                 auth_method: None,
                 inherit_mcp_servers: true,
+                workspace: Default::default(),
+                worktree_setup: None,
             },
             true,
         )

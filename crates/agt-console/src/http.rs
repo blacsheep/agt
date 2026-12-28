@@ -751,7 +751,7 @@ async fn harness(app: &App, data: Map<String, Value>) -> Result<Response, ApiErr
         return ok(app.tool(name, args).await?);
     }
     let mut args = strings(&["harness", "session"]);
-    if ["skills", "mcp", "compact", "cancel"].contains(&operation.as_str()) {
+    if ["skills", "mcp", "compact", "cancel", "cleanup-worktree"].contains(&operation.as_str()) {
         args.extend([operation.clone(), id_text.to_owned()]);
     } else if operation == "rename" {
         args.extend([
