@@ -52,6 +52,83 @@ pub use agt_inference::{
 pub(crate) use agt_inference::{canonical_agent, context, fingerprint, model};
 pub use store::{RunRecord, RunState, RunStore};
 
+/// Build a readable, collision-free MCP tool alias matching `^[a-z0-9_]{1,64}$`.
+/// Format: `<prefix><server>_<tool>_<8-hex>` (truncated cleanly to 64 chars total).
+pub(crate) fn mcp_tool_alias(prefix: &str, reference: &str, server: &str, tool: &str) -> String {
+    let key = serde_json::to_vec(&(reference, tool)).expect("serializable MCP key");
+    let hash = &fingerprint(&key)[..8];
+    let slug_part = |raw: &str| {
+        let mut out = String::new();
+        for ch in raw.chars() {
+            if ch.is_ascii_alphanumeric() {
+                out.push(ch.to_ascii_lowercase());
+            } else if !out.is_empty() && !out.ends_with('_') {
+                out.push('_');
+            }
+        }
+        while out.ends_with('_') {
+            out.pop();
+        }
+        out
+    };
+    let s = slug_part(server);
+    let t = slug_part(tool);
+    let mut readable = match (s.is_empty(), t.is_empty()) {
+        (false, false) => format!("{s}_{t}"),
+        (false, true) => s,
+        (true, false) => t,
+        (true, true) => "tool".to_owned(),
+    };
+    let budget = 64usize.saturating_sub(prefix.len() + 1 + hash.len());
+    if readable.len() > budget {
+        readable.truncate(budget);
+        while readable.ends_with('_') {
+            readable.pop();
+        }
+        if readable.is_empty() {
+            readable.push_str("tool");
+        }
+    }
+    format!("{prefix}{readable}_{hash}")
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::mcp_tool_alias;
+
+    #[test]
+    fn readable_mcp_aliases_are_bounded_safe_and_collision_free() {
+        let a = mcp_tool_alias("framework_mcp_", "default/github", "github", "create_issue");
+        assert!(a.starts_with("framework_mcp_github_create_issue_"));
+        assert!(a.len() <= 64);
+
+        let unicode = mcp_tool_alias("mcp_", "default/helper", "helper", "读取/a__b");
+        assert!(unicode.starts_with("mcp_helper_a_b_"));
+        assert!(
+            unicode
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        );
+
+        let cjk = mcp_tool_alias("mcp_", "default/工具", "工具", "搜索");
+        assert!(cjk.starts_with("mcp_tool_"));
+
+        let long = mcp_tool_alias(
+            "framework_mcp_",
+            "default/very-long-server-name",
+            "very-long-server-name",
+            "extremely_long_operation_name_that_exceeds_sixty_four_characters",
+        );
+        assert!(long.len() <= 64);
+        assert!(!long.ends_with('_'));
+
+        assert_ne!(
+            mcp_tool_alias("mcp_", "default/a", "a", "query"),
+            mcp_tool_alias("mcp_", "team/a", "a", "query")
+        );
+    }
+}
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -19,6 +19,7 @@ struct HarnessRun<'a> {
     token: &'a CancellationToken,
     task: Option<&'a ScheduledTask>,
     prepared: &'a PreparedHarness,
+    mcp_tools: Vec<agt_harness::Tool>,
     session: crate::harness_sessions::HarnessSession,
     execution_lock: crate::harness_sessions::ExecutionLock<'a>,
     thread: Option<String>,
@@ -60,11 +61,36 @@ pub(crate) fn execute(
         .worktree
         .as_ref()
         .map(|w| json!({"repo":w.repo,"path":w.path,"branch":w.branch}));
+    crate::progress::stage(record, store, task, "preparing")?;
+    let mut mcp_gateway = if prepared.mcps.is_empty() {
+        None
+    } else {
+        Some(mcp::McpGateway::connect(&prepared.mcps, token)?)
+    };
+    let mcp_tools: Vec<agt_harness::Tool> = mcp_gateway
+        .as_ref()
+        .map(|g| g.tools.clone())
+        .unwrap_or_default();
+    let mut all_tools = prepared.tools.clone();
+    all_tools.extend(mcp_tools.iter().cloned());
+    if all_tools.len() > 128 {
+        return Err(RuntimeError::Tool("more than 128 tools attached".into()));
+    }
+    if !mcp_tools.is_empty() {
+        record.config_fingerprint =
+            prepared.fingerprint(&session.config, session.worktree.as_ref(), &mcp_tools)?;
+    }
+    let mut permissions = if mcp_gateway.is_some() {
+        Some(crate::permission::PermissionLoop::load(home)?)
+    } else {
+        None
+    };
     let run = HarnessRun {
         home,
         token,
         task,
         prepared: &prepared,
+        mcp_tools,
         session,
         execution_lock,
         thread,
@@ -72,24 +98,6 @@ pub(crate) fn execute(
         completed: Cell::new(false),
     };
     run.check()?;
-    crate::progress::stage(record, store, task, "preparing")?;
-    let mut mcp_gateway = if prepared.mcps.is_empty() {
-        None
-    } else {
-        Some(mcp::McpGateway::connect(&prepared.mcps, token)?)
-    };
-    let mut all_tools = prepared.tools.clone();
-    if let Some(gateway) = &mcp_gateway {
-        all_tools.extend(gateway.tools.iter().cloned());
-    }
-    if all_tools.len() > 128 {
-        return Err(RuntimeError::Tool("more than 128 tools attached".into()));
-    }
-    let mut permissions = if mcp_gateway.is_some() {
-        Some(crate::permission::PermissionLoop::load(home)?)
-    } else {
-        None
-    };
     let mut invocation = crate::CallRecord::new(
         record,
         None,

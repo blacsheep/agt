@@ -206,6 +206,7 @@ impl PreparedHarness {
         &self,
         config: &HarnessConfig,
         worktree: Option<&crate::harness_sessions::SessionWorktree>,
+        extra_tools: &[Tool],
     ) -> Result<Option<String>> {
         let Self {
             agent,
@@ -214,8 +215,13 @@ impl PreparedHarness {
             ..
         } = self;
         let wt_key = worktree.map(|w| json!([w.repo, w.path, w.branch]));
+        let all_tools: Vec<_> = tools
+            .iter()
+            .chain(extra_tools.iter())
+            .map(|t| json!([t.name, t.input_schema]))
+            .collect();
         Ok(Some(crate::fingerprint(&serde_json::to_vec(
-            &json!({"agent":format!("{agent:?}"),"harness":config,"worktree":wt_key,"input_format":3,"instructions":config_instructions,"tools":tools.iter().map(|t|json!([t.name,t.input_schema])).collect::<Vec<_>>()}),
+            &json!({"agent":format!("{agent:?}"),"harness":config,"worktree":wt_key,"input_format":3,"instructions":config_instructions,"tools":all_tools}),
         )?)))
     }
     pub(super) fn input(
@@ -244,7 +250,7 @@ impl PreparedHarness {
             effective.working_directory = std::path::PathBuf::from(&wt.path);
         }
         record.request.working_directory = effective.working_directory.clone();
-        record.config_fingerprint = self.fingerprint(harness, worktree.as_ref())?;
+        record.config_fingerprint = self.fingerprint(harness, worktree.as_ref(), &[])?;
         let session_db = &sessions.db;
         let saved: Option<(Option<String>, i64, String)> = session_db
             .query_row(

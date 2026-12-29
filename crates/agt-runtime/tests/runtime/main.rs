@@ -1823,5 +1823,39 @@ fn mcp_alias(reference: &str, tool: &str) -> String {
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(reference, tool)).unwrap())
     );
-    format!("mcp_{}", &hash[..32])
+    let slug_part = |raw: &str| {
+        let mut out = String::new();
+        for ch in raw.chars() {
+            if ch.is_ascii_alphanumeric() {
+                out.push(ch.to_ascii_lowercase());
+            } else if !out.is_empty() && !out.ends_with('_') {
+                out.push('_');
+            }
+        }
+        while out.ends_with('_') {
+            out.pop();
+        }
+        out
+    };
+    let server = reference.split_once('/').map_or(reference, |(_, n)| n);
+    let s = slug_part(server);
+    let t = slug_part(tool);
+    let mut readable = match (s.is_empty(), t.is_empty()) {
+        (false, false) => format!("{s}_{t}"),
+        (false, true) => s,
+        (true, false) => t,
+        (true, true) => "tool".to_owned(),
+    };
+    let short = &hash[..8];
+    let budget = 64usize.saturating_sub("mcp_".len() + 1 + short.len());
+    if readable.len() > budget {
+        readable.truncate(budget);
+        while readable.ends_with('_') {
+            readable.pop();
+        }
+        if readable.is_empty() {
+            readable.push_str("tool");
+        }
+    }
+    format!("mcp_{readable}_{short}")
 }

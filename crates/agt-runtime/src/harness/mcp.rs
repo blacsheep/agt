@@ -46,8 +46,8 @@ impl McpGateway {
                 RuntimeError::Tool(crate::Reason::because("MCP tools/list failed", e))
             })?;
             for tool in listed {
-                let key = serde_json::to_vec(&(reference, &tool.name))?;
-                let alias = format!("{PREFIX}{}", &crate::fingerprint(&key)[..32]);
+                let alias =
+                    crate::mcp_tool_alias(PREFIX, reference, document.name.as_str(), &tool.name);
                 if gateway.targets.contains_key(&alias) {
                     return Err(RuntimeError::Tool("duplicate MCP tool identity".into()));
                 }
@@ -179,7 +179,13 @@ for line in sys.stdin:
         let mut gateway = McpGateway::connect(&[("default/echo".into(), doc)], &token).unwrap();
         assert_eq!(gateway.tools.len(), 1);
         let alias = gateway.tools[0].name.clone();
-        assert!(alias.starts_with(PREFIX));
+        assert!(alias.starts_with("framework_mcp_echo_ping_"));
+        assert!(alias.len() <= 64);
+        assert!(
+            alias
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        );
         assert_eq!(gateway.label(&alias), Some("echo / ping"));
         assert!(gateway.is_read_only(&alias));
         assert!(gateway.validate(&alias, &json!({"text": 123})).is_err());

@@ -47,8 +47,8 @@ impl ToolSession {
                     .expect("MCPs require an agent definition")
                     .mcps[server_index]
                     .to_string();
-                let key = serde_json::to_vec(&(&reference, &tool.name))?;
-                let alias = format!("mcp_{}", &crate::fingerprint(&key)[..32]);
+                let alias =
+                    crate::mcp_tool_alias("mcp_", &reference, document.name.as_str(), &tool.name);
                 if session.targets.contains_key(&alias) {
                     return Err(RuntimeError::Tool("duplicate MCP tool identity".into()));
                 }

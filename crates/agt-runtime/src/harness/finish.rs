@@ -91,8 +91,11 @@ impl HarnessRun<'_> {
                 crate::scheduler::guarded(home, t, || Ok(()))?;
             }
             let session = sessions.get(scope).map_err(error)?;
-            record.config_fingerprint =
-                prepared.fingerprint(&session.config, session.worktree.as_ref())?;
+            record.config_fingerprint = prepared.fingerprint(
+                &session.config,
+                session.worktree.as_ref(),
+                &self.mcp_tools,
+            )?;
             record.state = crate::RunState::Suspended;
             record.progress = None;
             store.save_checkpoint(
