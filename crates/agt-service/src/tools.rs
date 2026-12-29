@@ -12,6 +12,7 @@ pub struct ToolService {
     messaging: Messaging,
     resource_management: bool,
     mcp_probe_enabled: bool,
+    skill_agent: Option<String>,
     harness: Option<Box<dyn crate::HarnessControl>>,
     execution: Option<Box<dyn crate::ExecutionControl>>,
     work: Option<Box<dyn crate::WorkControl>>,
@@ -23,6 +24,7 @@ impl ToolService {
             mcp_probe_enabled: actor.role == Role::Manager,
             messaging: Messaging::open(home, actor)?,
             resource_management: false,
+            skill_agent: None,
             harness: None,
             execution: None,
             work: None,
@@ -68,6 +70,25 @@ impl ToolService {
         let mut result = schemas(self.messaging.actor.role, self.resource_management);
         if agt_config::RuntimeConfig::load(&self.home).is_ok_and(|c| c.memory.enabled) {
             result.extend(crate::memory::schemas());
+        }
+        if self.skill_agent.is_some()
+            && (self.resource_management || !self.mounted_skills().is_empty())
+        {
+            let string = json!({"type":"string"});
+            result.extend([
+                schema(
+                    "skill_read",
+                    "Load the full SKILL.md instructions and list supporting files for a skill mounted on this Agent. Use progressive disclosure: call only when the current task matches the skill description.",
+                    json!({"reference": string}),
+                    &["reference"],
+                ),
+                schema(
+                    "skill_file",
+                    "Read a UTF-8 supporting file (e.g. references/guide.md or scripts/check.sh) inside a skill mounted on this Agent. Path must be relative using '/' and stay inside the skill directory.",
+                    json!({"reference": string, "path": string}),
+                    &["reference", "path"],
+                ),
+            ]);
         }
         if self.execution.is_some() {
             result.push(schema("local_exec", "Run a Bash command on the AGT host with the service account permissions. Requires local_execution capability and workspace execution.enabled. Working directory is not a sandbox. Foreground only: returns exit status and bounded combined output; timeout/cancel kills the process group, but file/external effects are not rolled back. Do not launch detached services. Prefer commands that complete one bounded operation. Never print credentials. Nonzero exit is returned for you to inspect. Do not repeat mutations blindly after interruption.", json!({"command":{"type":"string"},"directory":{"type":"string","description":"Optional. Defaults to the Agent working directory; relative paths resolve against it."}}), &["command"]));
@@ -136,6 +157,40 @@ impl ToolService {
     pub fn with_resource_management(mut self, enabled: bool) -> Self {
         self.resource_management = enabled;
         self
+    }
+    /// Scope `skill_read` and `skill_file` to the skills currently mounted on this Agent.
+    pub fn with_skill_agent(mut self, agent: Option<String>) -> Self {
+        self.skill_agent = agent;
+        self
+    }
+    fn mounted_skills(&self) -> Vec<agt_core::ResourceRef> {
+        let Some(agent) = &self.skill_agent else {
+            return Vec::new();
+        };
+        let Ok((category, name)) = crate::named_ref(agent) else {
+            return Vec::new();
+        };
+        agt_agent::AgentStore::new(&self.home)
+            .read_in(&category, &name)
+            .map(|stored| stored.config.skills)
+            .unwrap_or_default()
+    }
+    fn resolve_mounted_skill(
+        &self,
+        raw: &str,
+    ) -> Result<(agt_core::CategoryName, agt_core::PackageRef)> {
+        let (category, name) = crate::resources::resource_ref("skill", raw)?;
+        let package: agt_core::PackageRef = name.parse()?;
+        if !self
+            .mounted_skills()
+            .iter()
+            .any(|s| s.category() == &category && s.package() == &package)
+        {
+            return Err(
+                ToolError::new("permission_denied", "Skill is not mounted on this Agent.").into(),
+            );
+        }
+        Ok((category, package))
     }
     fn require_resource_management(&self) -> Result<()> {
         if self.resource_management {
@@ -245,6 +300,31 @@ impl ToolService {
             "resource_read" => {
                 let d: Reference = serde_json::from_value(args)?;
                 resources.read(&d.kind, &d.reference)?
+            }
+            "skill_read" => {
+                let d: SkillRead = serde_json::from_value(args)?;
+                let (category, package) = self.resolve_mounted_skill(&d.reference)?;
+                let store = agt_skill::SkillStore::new(&self.home);
+                let doc = store.read_document_summary_in(&category, &package)?;
+                let files = store.list_files_in(&category, &package)?;
+                json!({
+                    "reference": format!("{category}/{package}"),
+                    "name": doc.skill.name,
+                    "description": doc.skill.description,
+                    "content": doc.content,
+                    "files": files,
+                })
+            }
+            "skill_file" => {
+                let d: SkillFile = serde_json::from_value(args)?;
+                let (category, package) = self.resolve_mounted_skill(&d.reference)?;
+                let content = agt_skill::SkillStore::new(&self.home)
+                    .read_file_in(&category, &package, &d.path)?;
+                json!({
+                    "reference": format!("{category}/{package}"),
+                    "path": d.path,
+                    "content": content,
+                })
             }
             "resource_write" => {
                 self.require_resource_management()?;
@@ -776,6 +856,17 @@ struct ProviderReference {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SkillRead {
+    reference: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillFile {
+    reference: String,
+    path: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Category {
     kind: String,
     category: String,
@@ -1217,9 +1308,10 @@ mod tests {
             .collect();
         let mut unique: BTreeSet<_> = names.iter().copied().collect();
         assert_eq!(unique.len(), names.len(), "duplicate schema names");
-        // Memory tools depend on workspace configuration.
+        // Memory and skill progressive-disclosure tools depend on configuration/mounts.
         let memory = crate::memory::schemas();
         unique.extend(memory.iter().map(|s| s["name"].as_str().unwrap()));
+        unique.extend(["skill_read", "skill_file"]);
         let catalog: BTreeSet<_> = crate::catalog::TOOLS.iter().map(|t| t.name).collect();
         assert_eq!(catalog.len(), crate::catalog::TOOLS.len());
         assert_eq!(unique, catalog);
@@ -1254,5 +1346,109 @@ mod tests {
                 .unwrap()
                 .contains("Trusted human CLI calls")
         }));
+    }
+
+    #[test]
+    fn skill_tools_are_scoped_to_mounted_skills() {
+        let home = tempfile::tempdir().unwrap();
+        let skills = agt_skill::SkillStore::new(home.path());
+        let alpha = skills
+            .create(agt_skill::SkillCreateOptions::new("alpha", "Alpha skill.").unwrap())
+            .unwrap();
+        std::fs::write(
+            &alpha.path,
+            "---\nname: alpha\ndescription: Alpha skill.\n---\nalpha body\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(alpha.dir.join("references")).unwrap();
+        std::fs::write(alpha.dir.join("references/info.md"), "alpha ref\n").unwrap();
+        let _beta = skills
+            .create(agt_skill::SkillCreateOptions::new("beta", "Beta skill.").unwrap())
+            .unwrap();
+
+        let harness = agt_harness::HarnessConfig {
+            engine: "codex".into(),
+            executable: std::env::current_exe().unwrap(),
+            args: Vec::new(),
+            auth_method: None,
+            inherit_mcp_servers: true,
+            working_directory: home.path().to_path_buf(),
+            workspace: agt_harness::WorkspaceMode::Shared,
+            worktree_setup: None,
+            sandbox: agt_harness::Sandbox::ReadOnly,
+            model: None,
+            reasoning_effort: None,
+            description: String::new(),
+            timeout_seconds: 60,
+        };
+        agt_prompt::PromptStore::new(home.path())
+            .create("default", "worker prompt")
+            .unwrap();
+        agt_harness::HarnessStore::new(home.path())
+            .write_in(
+                &agt_core::CategoryName::default(),
+                "worker-h",
+                &harness,
+                true,
+            )
+            .unwrap();
+        let mut agent = agt_agent::AgentConfig::external(
+            "worker",
+            agt_core::QualifiedRef::in_default(agt_core::HarnessId::new("worker-h")),
+        )
+        .unwrap();
+        agent
+            .skills
+            .push(agt_core::ResourceRef::persisted("alpha".parse().unwrap()));
+        agt_agent::AgentStore::new(home.path())
+            .create_in(&agt_core::CategoryName::default(), &agent)
+            .unwrap();
+
+        let im = agt_im::ImStore::open(home.path().join("im/im.db")).unwrap();
+        im.create_principal(PrincipalInput {
+            id: PrincipalId::new("worker"),
+            kind: PrincipalKind::Agent,
+            display_name: "Worker".into(),
+            metadata: json!({}),
+        })
+        .unwrap();
+        let actor = Actor {
+            principal: PrincipalId::new("worker"),
+            role: Role::Participant,
+            automated_depth: None,
+        };
+        let without = ToolService::open(home.path(), actor.clone()).unwrap();
+        assert!(without.schemas().iter().all(|s| s["name"] != "skill_read"));
+
+        let service = ToolService::open(home.path(), actor)
+            .unwrap()
+            .with_skill_agent(Some("default/worker".into()));
+        let read = service
+            .call("skill_read", json!({"reference": "alpha"}))
+            .unwrap();
+        assert_eq!(read["reference"], "default/alpha");
+        assert!(read["content"].as_str().unwrap().contains("alpha body"));
+        assert_eq!(read["files"], json!(["references/info.md"]));
+
+        let file = service
+            .call(
+                "skill_file",
+                json!({"reference": "default/alpha", "path": "references/info.md"}),
+            )
+            .unwrap();
+        assert_eq!(file["content"], "alpha ref\n");
+
+        let denied = service
+            .call("skill_read", json!({"reference": "default/beta"}))
+            .unwrap_err();
+        assert_eq!(denied.code, "permission_denied");
+        assert!(
+            service
+                .call(
+                    "skill_file",
+                    json!({"reference": "default/alpha", "path": "../beta/SKILL.md"}),
+                )
+                .is_err()
+        );
     }
 }

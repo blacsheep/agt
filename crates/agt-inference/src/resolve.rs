@@ -6,7 +6,6 @@ use agt_mcp::{McpDocument, McpStore};
 use agt_model::{ModelConfig, ModelStore};
 use agt_prompt::PromptStore;
 use agt_provider::{ProviderConfig, ProviderStore};
-use agt_skill::SkillStore;
 
 use crate::{Result, RuntimeError, canonical_agent, fingerprint};
 
@@ -89,22 +88,11 @@ fn load_capabilities(
     base_prompt: &str,
 ) -> Result<(String, Vec<McpDocument>)> {
     let mut system_prompt = base_prompt.to_owned();
-    for skill in &definition.skills {
-        let document = SkillStore::new(home)
-            .read_in(skill.category(), skill.package())
-            .map_err(|e| {
-                RuntimeError::Configuration(crate::Reason::because("cannot load skill", e))
-            })?
-            .document;
-        if document.metadata.allowed_tools.is_some() {
-            return Err(RuntimeError::Configuration(
-                "skill allowed-tools enforcement is not supported yet".into(),
-            ));
-        }
+    let skill_index = agt_skill::render_skill_index(home, &definition.skills)
+        .map_err(|e| RuntimeError::Configuration(crate::Reason::because("cannot load skill", e)))?;
+    if !skill_index.is_empty() {
         system_prompt.push_str("\n\n");
-        system_prompt.push_str(&document.render().map_err(|e| {
-            RuntimeError::Configuration(crate::Reason::because("cannot render skill", e))
-        })?);
+        system_prompt.push_str(&skill_index);
     }
     let mcps = definition
         .mcps

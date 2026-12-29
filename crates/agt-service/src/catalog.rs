@@ -101,6 +101,8 @@ pub static TOOLS: &[ToolSpec] = &[
     spec("binding_list", Identity, Read),
     spec("resource_list", Resource, Read),
     spec("resource_read", Resource, Read),
+    spec("skill_read", Resource, Read),
+    spec("skill_file", Resource, Read),
     spec("resource_write", Resource, Write),
     spec("resource_delete", Resource, Write),
     external("provider_models", Resource, Read),

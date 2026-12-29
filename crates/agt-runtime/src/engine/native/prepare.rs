@@ -107,13 +107,17 @@ fn framework_service(
             .map_err(|e| RuntimeError::Invalid(e.to_string()))?
             .execution
             .enabled;
+    let has_skills = !agent
+        .definition
+        .as_ref()
+        .is_none_or(|d| d.skills.is_empty());
     let actor = if let Some(trigger) = &record.request.trigger {
         agt_service::Actor {
             principal: trigger.principal.clone(),
             role: agt_service::Role::Participant,
             automated_depth: Some(trigger.depth),
         }
-    } else if resource_management || local_execution {
+    } else if resource_management || local_execution || has_skills {
         let im = ImStore::open(database_path(&runtime.home, "im", "im.db")?).map_err(|e| {
             RuntimeError::Im(crate::Reason::because("cannot open message store", e))
         })?;
@@ -157,6 +161,7 @@ fn framework_service(
             .with_discussion(runtime.discussion.clone())
             .with_run(Some(record.id.clone()))
             .with_resource_management(resource_management)
+            .with_skill_agent(Some(agent.name.clone()))
             .with_mcp_probe(true),
     ))
 }
