@@ -1438,7 +1438,6 @@ function bindExecutionFields() {
     for (const [name,active] of [['model',!external],['harness',external]]) {
       const input = $(`#modal-form [name=${name}]`); input.disabled=!active; input.required=active;
     }
-    $$('#modal-form [name=mcps]').forEach(input=>{input.disabled=external;});
     const cwd = $('#modal-form [name=cwd]');
     if (cwd) {
       cwd.readOnly=external;

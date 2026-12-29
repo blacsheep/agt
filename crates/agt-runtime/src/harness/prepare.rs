@@ -11,6 +11,7 @@ pub(super) struct PreparedHarness {
     pub(super) config_instructions: String,
     pub(super) service: Option<ToolService>,
     pub(super) tools: Vec<Tool>,
+    pub(super) mcps: Vec<(String, agt_mcp::McpDocument)>,
     pub(super) im: Option<agt_im::ImStore>,
     pub(super) history: Vec<Value>,
     pub(super) cutoff: i64,
@@ -30,11 +31,16 @@ impl PreparedHarness {
                 "explicit delegation allowlists are supported only by the built-in engine",
             ));
         }
-        if !agent.mcps.is_empty() {
-            return Err(error(
-                "mounted AGT MCP servers are not yet supported by external engines; remove these mounts before execution",
-            ));
-        }
+        let mcps = agent
+            .mcps
+            .iter()
+            .map(|mcp_ref| {
+                let stored = agt_mcp::McpStore::new(home)
+                    .read_in(mcp_ref.category(), mcp_ref.name().as_str())
+                    .map_err(error)?;
+                Ok((mcp_ref.to_string(), stored.document))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let reference = agent
             .harness
             .as_ref()
@@ -188,6 +194,7 @@ impl PreparedHarness {
             config_instructions,
             service,
             tools,
+            mcps,
             im,
             history,
             cutoff,

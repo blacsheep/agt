@@ -1,4 +1,4 @@
-//! AGT framework tool policy and audit stages; Codex owns its internal tools.
+//! AGT framework tool and mounted MCP proxy policy/audit stages; the engine owns its internal tools.
 use super::*;
 use agt_service::ToolService;
 
@@ -6,11 +6,15 @@ use agt_service::ToolService;
 pub(super) struct ToolState {
     pub(super) failures: u32,
     pub(super) awaiting: bool,
+    mcp_seq: u64,
 }
 pub(super) struct ToolBridge<'a> {
     pub(super) home: &'a Path,
     pub(super) task: Option<&'a ScheduledTask>,
     pub(super) service: Option<&'a ToolService>,
+    pub(super) mcps: Option<&'a mut mcp::McpGateway>,
+    pub(super) permissions: Option<&'a mut crate::permission::PermissionLoop>,
+    pub(super) token: &'a CancellationToken,
     pub(super) check: &'a dyn Fn() -> Result<()>,
     pub(super) audit_record: &'a RunRecord,
     pub(super) store: &'a RunStore,
@@ -19,6 +23,9 @@ pub(super) struct ToolBridge<'a> {
 }
 impl ToolBridge<'_> {
     pub(super) fn call(&mut self, name: &str, args: Value) -> anyhow::Result<Value> {
+        if self.mcps.as_ref().is_some_and(|m| m.contains(name)) {
+            return self.call_mcp(name, args);
+        }
         let (service, name) = self.prepare_tool_call(name, &args)?;
         let tool_call = self.before_tool_call(name, &args)?;
         self.store.save_tool_detail(
@@ -28,6 +35,68 @@ impl ToolBridge<'_> {
         )?;
         let (result, diagnostic) = self.execute_tool_call(service, name, args);
         self.after_tool_call(name, tool_call, result, diagnostic)
+    }
+    fn call_mcp(&mut self, alias: &str, args: Value) -> anyhow::Result<Value> {
+        (self.check)()?;
+        if self.state.awaiting {
+            anyhow::bail!("Wait registered. End this turn now; do not call further tools.");
+        }
+        self.state.mcp_seq += 1;
+        let call_id = format!("mcp-{}", self.state.mcp_seq);
+        let label = self
+            .mcps
+            .as_ref()
+            .and_then(|m| m.label(alias))
+            .map(str::to_owned);
+        let mut tool_record = crate::CallRecord::new(
+            self.audit_record,
+            Some(alias),
+            crate::audit::argument_summary(&args, &[]),
+        )
+        .with_public_context(&args);
+        tool_record.kind = "mcp".into();
+        tool_record.public_label = label;
+        let validation = self.mcps.as_ref().unwrap().validate(alias, &args);
+        if let Err(err) = validation {
+            let tool_call = self.store.start_call(tool_record)?;
+            let output = json!({"error": err});
+            return self.after_tool_call(alias, tool_call, Ok(output), None);
+        }
+        let read_only = self.mcps.as_ref().unwrap().is_read_only(alias);
+        if !read_only {
+            let permissions = self
+                .permissions
+                .as_mut()
+                .ok_or_else(|| anyhow::anyhow!("permission loop unavailable for MCP call"))?;
+            let scope = crate::approval::Scope::new(self.audit_record, self.task);
+            let (allowed, _) = permissions.authorize(
+                crate::permission::Request {
+                    scope: &scope,
+                    call: &call_id,
+                    tool: alias,
+                    agent: &self.audit_record.request.agent,
+                    arguments: &args,
+                    input: &self.audit_record.request.input,
+                },
+                self.token,
+                self.check,
+            )?;
+            if !allowed {
+                return Ok(json!({
+                    "is_error": true,
+                    "content": ["Permission denied. This tool was not executed. Do not repeat the same request without new authorization."],
+                }));
+            }
+        }
+        let tool_call = self.store.start_call(tool_record)?;
+        self.store.save_tool_detail(
+            &tool_call.run_id,
+            &format!("call:{}", tool_call.id),
+            &[("arguments", &args)],
+        )?;
+        let result = self.mcps.as_mut().unwrap().call(alias, args, self.token);
+        let diagnostic = result.as_ref().err().and_then(RuntimeError::diagnostic);
+        self.after_tool_call(alias, tool_call, result, diagnostic)
     }
     fn prepare_tool_call<'a>(
         &self,

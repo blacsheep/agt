@@ -163,17 +163,15 @@ fn probe_requires_engine_support_and_harness_mounts_stay_rejected() {
         json!({"kind":"agent","reference":"external","create":true,"data":{"harness":"h"}}),
     )
     .unwrap();
-    assert!(
-        s.call(
-            "resource_write",
-            json!({"kind":"agent","reference":"external","create":false,"data":{"mcps":["one"]}})
-        )
-        .is_err()
-    );
+    s.call(
+        "resource_write",
+        json!({"kind":"agent","reference":"external","create":false,"data":{"mcps":["one"]}}),
+    )
+    .unwrap();
     assert_eq!(
         s.call("agent_mcp_list", json!({"agent":"external"}))
             .unwrap()["mcps"],
-        json!([])
+        json!([{"category":"default","name":"one"}])
     );
 }
 

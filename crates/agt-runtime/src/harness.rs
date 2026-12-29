@@ -9,6 +9,7 @@ use std::{cell::Cell, path::Path};
 mod approval;
 mod events;
 mod finish;
+mod mcp;
 mod prepare;
 mod tools;
 use prepare::PreparedHarness;
@@ -72,6 +73,23 @@ pub(crate) fn execute(
     };
     run.check()?;
     crate::progress::stage(record, store, task, "preparing")?;
+    let mut mcp_gateway = if prepared.mcps.is_empty() {
+        None
+    } else {
+        Some(mcp::McpGateway::connect(&prepared.mcps, token)?)
+    };
+    let mut all_tools = prepared.tools.clone();
+    if let Some(gateway) = &mcp_gateway {
+        all_tools.extend(gateway.tools.iter().cloned());
+    }
+    if all_tools.len() > 128 {
+        return Err(RuntimeError::Tool("more than 128 tools attached".into()));
+    }
+    let mut permissions = if mcp_gateway.is_some() {
+        Some(crate::permission::PermissionLoop::load(home)?)
+    } else {
+        None
+    };
     let mut invocation = crate::CallRecord::new(
         record,
         None,
@@ -90,6 +108,9 @@ pub(crate) fn execute(
         home,
         task,
         service: prepared.service.as_ref(),
+        mcps: mcp_gateway.as_mut(),
+        permissions: permissions.as_mut(),
+        token,
         check: &check,
         audit_record: &audit_record,
         store,
@@ -132,7 +153,7 @@ pub(crate) fn execute(
             input: &run.input,
             instructions: &prepared.instructions,
             thread: run.thread.as_deref(),
-            tools: &prepared.tools,
+            tools: &all_tools,
         },
         &mut event,
         &mut |name, args| bridge.call(name, args),
@@ -146,5 +167,6 @@ pub(crate) fn execute(
     }
     drop(client);
     let state = bridge.state;
+    drop(mcp_gateway);
     run.finish(record, store, invocation, &state, result)
 }

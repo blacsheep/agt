@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 /// An agt tool mounted for the engine.
+#[derive(Clone)]
 pub struct Tool {
     pub name: String,
     pub description: String,
