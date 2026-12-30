@@ -215,6 +215,11 @@ impl StreamDecoder for Stream {
             }
             if let Some(v) = meta.get("totalTokenCount").and_then(Value::as_u64) {
                 self.usage.total = Some(v).filter(|n| *n > 0);
+                self.usage.quality = Some(if self.usage.total.is_some() {
+                    agt_core::UsageQuality::Exact
+                } else {
+                    agt_core::UsageQuality::Missing
+                });
             }
         }
         let candidate = &chunk["candidates"][0];
@@ -276,6 +281,10 @@ impl StreamDecoder for Stream {
 
     fn context_rejected(&self, event: &Value) -> bool {
         rejected(event)
+    }
+
+    fn partial_usage(&self) -> Option<agt_core::TokenUsage> {
+        (!self.usage.is_empty()).then(|| self.usage.clone())
     }
 }
 

@@ -264,8 +264,42 @@ impl ModelClient for ChatCompletions {
     }
 }
 
-// Host-only accounting. Runtime consumes/removes these before appending to history.
-pub fn attach_usage(message: Value, usage: &Value, responses: bool) -> Value {
+thread_local! {
+    static LAST_ERROR_USAGE: std::cell::RefCell<Option<agt_core::TokenUsage>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Clear any stale usage attached to a previous failed request on this thread.
+pub fn clear_error_usage() {
+    LAST_ERROR_USAGE.with(|slot| *slot.borrow_mut() = None);
+}
+
+/// Save usage observed during a failed or incomplete request on this thread.
+pub(crate) fn set_error_usage(usage: Option<agt_core::TokenUsage>) {
+    if let Some(u) = usage
+        && !u.is_empty()
+    {
+        LAST_ERROR_USAGE.with(|slot| *slot.borrow_mut() = Some(u));
+    }
+}
+
+/// Take usage observed during the most recent failed request on this thread.
+pub fn take_error_usage() -> Option<agt_core::TokenUsage> {
+    LAST_ERROR_USAGE.with(|slot| slot.borrow_mut().take())
+}
+
+/// Strip host-only accounting keys that must never be trusted from an upstream provider response.
+pub fn strip_reserved_usage(message: &mut Value) {
+    if let Some(obj) = message.as_object_mut() {
+        obj.remove("_agt_usage");
+        obj.remove("_agt_total_tokens");
+    }
+}
+
+pub(crate) fn parse_openai_usage(usage: &Value, responses: bool) -> Option<agt_core::TokenUsage> {
+    if usage.is_null() || !usage.is_object() {
+        return None;
+    }
     let (input_key, output_key, cached_container, reasoning_container) = if responses {
         (
             "input_tokens",
@@ -285,20 +319,39 @@ pub fn attach_usage(message: Value, usage: &Value, responses: bool) -> Value {
     let output = usage[output_key].as_u64();
     let cached = usage[cached_container]["cached_tokens"].as_u64();
     let reasoning = usage[reasoning_container]["reasoning_tokens"].as_u64();
-    let total = usage["total_tokens"]
-        .as_u64()
-        .or_else(|| Some(input?.saturating_add(output?)));
-    // Ignore nonsensical zero totals; cached input is already included in input/total.
+    let (total, quality) = if let Some(reported) = usage["total_tokens"].as_u64().filter(|n| *n > 0)
+    {
+        (Some(reported), Some(agt_core::UsageQuality::Exact))
+    } else if let (Some(i), Some(o)) = (input, output) {
+        match i.checked_add(o).filter(|n| *n > 0) {
+            Some(sum) => (Some(sum), Some(agt_core::UsageQuality::Derived)),
+            None => (None, Some(agt_core::UsageQuality::Missing)),
+        }
+    } else {
+        (None, Some(agt_core::UsageQuality::Missing))
+    };
     let parsed = agt_core::TokenUsage {
         input,
         output,
         cached,
         cache_write: None,
         reasoning,
-        total: total.filter(|n| *n > 0),
+        total,
+        quality,
     };
+    (!parsed.is_empty()).then_some(parsed)
+}
+
+// Host-only accounting. Runtime consumes/removes these before appending to history.
+pub fn attach_usage(mut message: Value, usage: &Value, responses: bool) -> Value {
+    // Always discard any upstream fields sharing our reserved internal names first.
+    strip_reserved_usage(&mut message);
+    let Some(parsed) = parse_openai_usage(usage, responses) else {
+        return message;
+    };
+    let total = parsed.total.unwrap_or(0);
     let message = set_usage(message, &parsed);
-    set_total_tokens(message, total.unwrap_or(0))
+    set_total_tokens(message, total)
 }
 
 /// Attach normalized token usage metadata for host-side accounting only.

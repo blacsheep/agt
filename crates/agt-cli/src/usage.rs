@@ -64,9 +64,14 @@ pub(crate) fn dispatch(command: UsageCommand, home: &Path, output: OutputMode) -
                     "AGENT", "EXEC", "JUDGE", "COMPACT", "MIXED", "TOTAL", "COVERAGE"
                 );
                 for row in agents.iter().chain(std::iter::once(&total)) {
-                    let coverage = (row.reported_requests * 100)
-                        .checked_div(row.requests)
+                    let units = row.request_count + row.turn_count;
+                    let reported = row.reported_requests + row.reported_turns;
+                    let coverage = (reported * 100)
+                        .checked_div(units)
                         .map_or_else(|| "—".to_owned(), |pct| format!("{pct}%"));
+                    let total_label = row
+                        .total_tokens
+                        .map_or_else(|| "—".to_owned(), |n| n.to_string());
                     println!(
                         "{:<24} {:>10} {:>10} {:>10} {:>10} {:>10} {:>9}",
                         row.agent_ref,
@@ -74,7 +79,7 @@ pub(crate) fn dispatch(command: UsageCommand, home: &Path, output: OutputMode) -
                         row.judgment_tokens,
                         row.compaction_tokens,
                         row.mixed_tokens,
-                        row.total_tokens,
+                        total_label,
                         coverage
                     );
                 }

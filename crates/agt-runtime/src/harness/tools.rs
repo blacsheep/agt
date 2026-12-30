@@ -21,6 +21,7 @@ pub(super) struct ToolBridge<'a> {
     pub(super) store: &'a RunStore,
     pub(super) current_chat: Option<String>,
     pub(super) state: ToolState,
+    pub(super) owner_engine: &'a str,
     pub(super) stopped: &'a std::cell::Cell<Option<crate::StopCode>>,
     pub(super) deadline: std::time::Instant,
 }
@@ -136,12 +137,7 @@ impl ToolBridge<'_> {
                     call: &call_id,
                     tool: alias,
                     agent: &self.audit_record.request.agent,
-                    owner_engine: self
-                        .audit_record
-                        .execution
-                        .as_ref()
-                        .and_then(|e| e["engine"].as_str())
-                        .unwrap_or("harness"),
+                    owner_engine: self.owner_engine,
                     arguments: &args,
                     input: &self.audit_record.request.input,
                 },

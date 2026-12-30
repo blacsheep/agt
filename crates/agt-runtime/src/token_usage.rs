@@ -192,28 +192,61 @@ pub(crate) fn record_attempt(home: &Path, meta: &UsageMeta, attempt: UsageAttemp
         outcome,
         error_code,
     } = attempt;
-    let quality = match usage {
-        Some(u) if u.total.is_some() && (u.input.is_some() || u.output.is_some()) => {
-            UsageQuality::Exact
+    let mut overflow = false;
+    let to_i64 = |val: Option<u64>, overflow: &mut bool| -> Option<i64> {
+        let v = val?;
+        match i64::try_from(v) {
+            Ok(n) => Some(n),
+            Err(_) => {
+                *overflow = true;
+                None
+            }
         }
-        Some(u) if u.total.is_some() => UsageQuality::Derived,
-        _ => UsageQuality::Missing,
     };
-    let effective_source = if quality == UsageQuality::Missing {
+    let input = to_i64(usage.and_then(|u| u.input), &mut overflow);
+    let output = to_i64(usage.and_then(|u| u.output), &mut overflow);
+    let cached = to_i64(usage.and_then(|u| u.cached), &mut overflow);
+    let cache_write = to_i64(usage.and_then(|u| u.cache_write), &mut overflow);
+    let reasoning = to_i64(usage.and_then(|u| u.reasoning), &mut overflow);
+    let total = to_i64(usage.and_then(|u| u.total), &mut overflow);
+    let quality = if overflow {
+        UsageQuality::Missing
+    } else if let Some(u) = usage {
+        u.quality.unwrap_or_else(|| {
+            if u.total.is_some() {
+                UsageQuality::Exact
+            } else {
+                UsageQuality::Missing
+            }
+        })
+    } else {
+        UsageQuality::Missing
+    };
+    let effective_source = if quality == UsageQuality::Missing && total.is_none() {
         UsageSource::Unavailable
     } else {
         source
     };
-    let Ok(db) = crate::store::runtime_db(home) else {
-        return;
+    let effective_error = if overflow {
+        error_code.or(Some("count_overflow"))
+    } else {
+        error_code
+    };
+    let db = match crate::store::runtime_db(home) {
+        Ok(db) => db,
+        Err(err) => {
+            eprintln!("token usage recording unavailable: {err}");
+            return;
+        }
     };
     let unit_id = format!("{}:{}", meta.logical_id, attempt_no);
     let provider_ref = model_agent.map(|a| a.provider.name.as_str());
     let model_ref = model_agent.map(|a| a.model.name.as_str());
     let requested_model = model_agent.map(|a| a.model.model.as_str());
     let api_format = model_agent.map(|a| format!("{:?}", a.model.api_format).to_lowercase());
-    let _ = db.execute(
-        "INSERT OR REPLACE INTO token_usage(
+    // Never allow a missing/incomplete write to clobber a previously recorded total.
+    if let Err(err) = db.execute(
+        "INSERT INTO token_usage(
             unit_id, logical_id, attempt_no, unit_kind, started_ms, finished_ms,
             agent_ref, principal, owner_engine, engine,
             provider_ref, model_ref, requested_model, reported_model, api_format,
@@ -229,7 +262,20 @@ pub(crate) fn record_attempt(home: &Path, meta: &UsageMeta, attempt: UsageAttemp
             ?19,?20,?21,?22,?23,
             ?24,?25,?26,?27,?28,
             ?29,?30,?31,?32,?33,?34
-        )",
+        )
+        ON CONFLICT(unit_id) DO UPDATE SET
+            finished_ms = excluded.finished_ms,
+            source = excluded.source,
+            quality = excluded.quality,
+            outcome = excluded.outcome,
+            error_code = excluded.error_code,
+            input = excluded.input,
+            output = excluded.output,
+            cached = excluded.cached,
+            cache_write = excluded.cache_write,
+            reasoning = excluded.reasoning,
+            total = excluded.total
+        WHERE excluded.total IS NOT NULL OR token_usage.total IS NULL",
         params![
             unit_id,
             meta.logical_id,
@@ -258,15 +304,17 @@ pub(crate) fn record_attempt(home: &Path, meta: &UsageMeta, attempt: UsageAttemp
             effective_source.as_str(),
             quality.as_str(),
             outcome.as_str(),
-            error_code,
-            usage.and_then(|u| u.input).map(|v| v as i64),
-            usage.and_then(|u| u.output).map(|v| v as i64),
-            usage.and_then(|u| u.cached).map(|v| v as i64),
-            usage.and_then(|u| u.cache_write).map(|v| v as i64),
-            usage.and_then(|u| u.reasoning).map(|v| v as i64),
-            usage.and_then(|u| u.total).map(|v| v as i64),
+            effective_error,
+            input,
+            output,
+            cached,
+            cache_write,
+            reasoning,
+            total,
         ],
-    );
+    ) {
+        eprintln!("token usage recording failed: {err}");
+    }
 }
 
 /// Transparent `ModelClient` wrapper that records every actual request attempt
@@ -328,7 +376,13 @@ impl<'a> UsageRecorder<'a> {
                 Ok(msg)
             }
             Err(err) => {
+                let err_usage = agt_inference::model::take_error_usage();
                 let (outcome, code) = classify_error(&err);
+                let src = if err_usage.is_some() {
+                    UsageSource::Provider
+                } else {
+                    UsageSource::Unavailable
+                };
                 record_attempt(
                     self.home,
                     &self.meta,
@@ -337,8 +391,8 @@ impl<'a> UsageRecorder<'a> {
                         started_ms: started,
                         finished_ms: finished,
                         model_agent: Some(agent),
-                        usage: None,
-                        source: UsageSource::Unavailable,
+                        usage: err_usage.as_ref(),
+                        source: src,
                         outcome,
                         error_code: code,
                     },
@@ -358,6 +412,7 @@ impl ModelClient for UsageRecorder<'_> {
     ) -> Result<Value> {
         self.attempt += 1;
         let started = now_ms();
+        agt_inference::model::clear_error_usage();
         let result = self.inner.complete(agent, messages, tools);
         self.finish_call(started, agent, result)
     }
@@ -371,6 +426,7 @@ impl ModelClient for UsageRecorder<'_> {
     ) -> Result<Value> {
         self.attempt += 1;
         let started = now_ms();
+        agt_inference::model::clear_error_usage();
         let result = self.inner.complete_stream(agent, messages, tools, progress);
         self.finish_call(started, agent, result)
     }
@@ -394,13 +450,18 @@ pub struct UsageFilter {
     pub limit: Option<usize>,
 }
 
-/// Per-group token usage rollup separating business execution, auto-judgment, and compaction.
+/// Per-group token usage rollup separating business execution, auto-judgment, and compaction,
+/// as well as Native `request` units vs Harness `turn` units.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct UsageRow {
     pub agent_ref: String,
-    pub requests: u64,
+    pub request_count: u64,
     pub reported_requests: u64,
     pub missing_requests: u64,
+    pub turn_count: u64,
+    pub reported_turns: u64,
+    pub missing_turns: u64,
+    pub has_known_usage: bool,
     pub input: u64,
     pub output: u64,
     pub cached: u64,
@@ -416,7 +477,8 @@ pub struct UsageRow {
     pub judgment_tokens: u64,
     /// `judgment_tokens + compaction_tokens`
     pub auxiliary_tokens: u64,
-    pub total_tokens: u64,
+    /// `None` when no row in this group reported a total (never masquerades unknown usage as 0).
+    pub total_tokens: Option<u64>,
 }
 
 fn build_where(filter: &UsageFilter) -> (String, Vec<rusqlite::types::Value>) {
@@ -470,9 +532,12 @@ pub fn summary(home: &Path, filter: &UsageFilter) -> anyhow::Result<Value> {
     let sql = format!(
         "SELECT
             agent_ref,
-            COUNT(*),
-            SUM(CASE WHEN total IS NOT NULL THEN 1 ELSE 0 END),
-            SUM(CASE WHEN total IS NULL THEN 1 ELSE 0 END),
+            SUM(CASE WHEN unit_kind = 'request' THEN 1 ELSE 0 END),
+            SUM(CASE WHEN unit_kind = 'request' AND total IS NOT NULL THEN 1 ELSE 0 END),
+            SUM(CASE WHEN unit_kind = 'request' AND total IS NULL THEN 1 ELSE 0 END),
+            SUM(CASE WHEN unit_kind = 'turn' THEN 1 ELSE 0 END),
+            SUM(CASE WHEN unit_kind = 'turn' AND total IS NOT NULL THEN 1 ELSE 0 END),
+            SUM(CASE WHEN unit_kind = 'turn' AND total IS NULL THEN 1 ELSE 0 END),
             COALESCE(SUM(input), 0),
             COALESCE(SUM(output), 0),
             COALESCE(SUM(cached), 0),
@@ -493,56 +558,80 @@ pub fn summary(home: &Path, filter: &UsageFilter) -> anyhow::Result<Value> {
     let mut stmt = db.prepare(&sql)?;
     let rows = stmt
         .query_map(params_from_iter(args.iter()), |r| {
-            let participation: u64 = r.get::<_, i64>(10)? as u64;
-            let triage: u64 = r.get::<_, i64>(11)? as u64;
-            let model_review: u64 = r.get::<_, i64>(12)? as u64;
-            let compaction: u64 = r.get::<_, i64>(13)? as u64;
-            let judgment = participation + triage + model_review;
+            let reported_requests: u64 = r.get::<_, i64>(2)? as u64;
+            let reported_turns: u64 = r.get::<_, i64>(5)? as u64;
+            let has_known = reported_requests + reported_turns > 0;
+            let participation: u64 = r.get::<_, i64>(13)? as u64;
+            let triage: u64 = r.get::<_, i64>(14)? as u64;
+            let model_review: u64 = r.get::<_, i64>(15)? as u64;
+            let compaction: u64 = r.get::<_, i64>(16)? as u64;
+            let judgment = participation
+                .saturating_add(triage)
+                .saturating_add(model_review);
+            let total_sum: u64 = r.get::<_, i64>(18)? as u64;
             Ok(UsageRow {
                 agent_ref: r.get(0)?,
-                requests: r.get::<_, i64>(1)? as u64,
-                reported_requests: r.get::<_, i64>(2)? as u64,
+                request_count: r.get::<_, i64>(1)? as u64,
+                reported_requests,
                 missing_requests: r.get::<_, i64>(3)? as u64,
-                input: r.get::<_, i64>(4)? as u64,
-                output: r.get::<_, i64>(5)? as u64,
-                cached: r.get::<_, i64>(6)? as u64,
-                cache_write: r.get::<_, i64>(7)? as u64,
-                reasoning: r.get::<_, i64>(8)? as u64,
-                execution_tokens: r.get::<_, i64>(9)? as u64,
+                turn_count: r.get::<_, i64>(4)? as u64,
+                reported_turns,
+                missing_turns: r.get::<_, i64>(6)? as u64,
+                has_known_usage: has_known,
+                input: r.get::<_, i64>(7)? as u64,
+                output: r.get::<_, i64>(8)? as u64,
+                cached: r.get::<_, i64>(9)? as u64,
+                cache_write: r.get::<_, i64>(10)? as u64,
+                reasoning: r.get::<_, i64>(11)? as u64,
+                execution_tokens: r.get::<_, i64>(12)? as u64,
                 participation_tokens: participation,
                 triage_tokens: triage,
                 model_review_tokens: model_review,
                 compaction_tokens: compaction,
-                mixed_tokens: r.get::<_, i64>(14)? as u64,
+                mixed_tokens: r.get::<_, i64>(17)? as u64,
                 judgment_tokens: judgment,
-                auxiliary_tokens: judgment + compaction,
-                total_tokens: r.get::<_, i64>(15)? as u64,
+                auxiliary_tokens: judgment.saturating_add(compaction),
+                total_tokens: has_known.then_some(total_sum),
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let add = |acc: &mut u64, v: u64| -> anyhow::Result<()> {
+        *acc = acc
+            .checked_add(v)
+            .ok_or_else(|| anyhow::anyhow!("token usage total overflow"))?;
+        Ok(())
+    };
     let mut total = UsageRow {
         agent_ref: "total".into(),
         ..Default::default()
     };
+    let mut grand_total = 0u64;
     for row in &rows {
-        total.requests += row.requests;
-        total.reported_requests += row.reported_requests;
-        total.missing_requests += row.missing_requests;
-        total.input += row.input;
-        total.output += row.output;
-        total.cached += row.cached;
-        total.cache_write += row.cache_write;
-        total.reasoning += row.reasoning;
-        total.execution_tokens += row.execution_tokens;
-        total.participation_tokens += row.participation_tokens;
-        total.triage_tokens += row.triage_tokens;
-        total.model_review_tokens += row.model_review_tokens;
-        total.compaction_tokens += row.compaction_tokens;
-        total.mixed_tokens += row.mixed_tokens;
-        total.judgment_tokens += row.judgment_tokens;
-        total.auxiliary_tokens += row.auxiliary_tokens;
-        total.total_tokens += row.total_tokens;
+        add(&mut total.request_count, row.request_count)?;
+        add(&mut total.reported_requests, row.reported_requests)?;
+        add(&mut total.missing_requests, row.missing_requests)?;
+        add(&mut total.turn_count, row.turn_count)?;
+        add(&mut total.reported_turns, row.reported_turns)?;
+        add(&mut total.missing_turns, row.missing_turns)?;
+        add(&mut total.input, row.input)?;
+        add(&mut total.output, row.output)?;
+        add(&mut total.cached, row.cached)?;
+        add(&mut total.cache_write, row.cache_write)?;
+        add(&mut total.reasoning, row.reasoning)?;
+        add(&mut total.execution_tokens, row.execution_tokens)?;
+        add(&mut total.participation_tokens, row.participation_tokens)?;
+        add(&mut total.triage_tokens, row.triage_tokens)?;
+        add(&mut total.model_review_tokens, row.model_review_tokens)?;
+        add(&mut total.compaction_tokens, row.compaction_tokens)?;
+        add(&mut total.mixed_tokens, row.mixed_tokens)?;
+        add(&mut total.judgment_tokens, row.judgment_tokens)?;
+        add(&mut total.auxiliary_tokens, row.auxiliary_tokens)?;
+        if let Some(t) = row.total_tokens {
+            total.has_known_usage = true;
+            add(&mut grand_total, t)?;
+        }
     }
+    total.total_tokens = total.has_known_usage.then_some(grand_total);
     Ok(json!({ "total": total, "agents": rows }))
 }
 
@@ -554,7 +643,7 @@ pub fn list(home: &Path, filter: &UsageFilter) -> anyhow::Result<Vec<Value>> {
     args.push(rusqlite::types::Value::Integer(limit));
     let sql = format!(
         "SELECT
-            unit_id, started_ms, finished_ms, agent_ref, owner_engine, engine,
+            unit_id, unit_kind, started_ms, finished_ms, agent_ref, owner_engine, engine,
             model_ref, requested_model, conversation_id, task_id, run_id, root_run_id,
             purpose, source, quality, outcome, error_code,
             input, output, cached, cache_write, reasoning, total
@@ -568,28 +657,29 @@ pub fn list(home: &Path, filter: &UsageFilter) -> anyhow::Result<Vec<Value>> {
         .query_map(params_from_iter(args.iter()), |r| {
             Ok(json!({
                 "unit_id": r.get::<_, String>(0)?,
-                "started_ms": r.get::<_, i64>(1)?,
-                "finished_ms": r.get::<_, Option<i64>>(2)?,
-                "agent_ref": r.get::<_, String>(3)?,
-                "owner_engine": r.get::<_, String>(4)?,
-                "engine": r.get::<_, String>(5)?,
-                "model_ref": r.get::<_, Option<String>>(6)?,
-                "requested_model": r.get::<_, Option<String>>(7)?,
-                "conversation_id": r.get::<_, Option<String>>(8)?,
-                "task_id": r.get::<_, Option<String>>(9)?,
-                "run_id": r.get::<_, Option<String>>(10)?,
-                "root_run_id": r.get::<_, Option<String>>(11)?,
-                "purpose": r.get::<_, String>(12)?,
-                "source": r.get::<_, String>(13)?,
-                "quality": r.get::<_, String>(14)?,
-                "outcome": r.get::<_, String>(15)?,
-                "error_code": r.get::<_, Option<String>>(16)?,
-                "input": r.get::<_, Option<i64>>(17)?,
-                "output": r.get::<_, Option<i64>>(18)?,
-                "cached": r.get::<_, Option<i64>>(19)?,
-                "cache_write": r.get::<_, Option<i64>>(20)?,
-                "reasoning": r.get::<_, Option<i64>>(21)?,
-                "total": r.get::<_, Option<i64>>(22)?,
+                "unit_kind": r.get::<_, String>(1)?,
+                "started_ms": r.get::<_, i64>(2)?,
+                "finished_ms": r.get::<_, Option<i64>>(3)?,
+                "agent_ref": r.get::<_, String>(4)?,
+                "owner_engine": r.get::<_, String>(5)?,
+                "engine": r.get::<_, String>(6)?,
+                "model_ref": r.get::<_, Option<String>>(7)?,
+                "requested_model": r.get::<_, Option<String>>(8)?,
+                "conversation_id": r.get::<_, Option<String>>(9)?,
+                "task_id": r.get::<_, Option<String>>(10)?,
+                "run_id": r.get::<_, Option<String>>(11)?,
+                "root_run_id": r.get::<_, Option<String>>(12)?,
+                "purpose": r.get::<_, String>(13)?,
+                "source": r.get::<_, String>(14)?,
+                "quality": r.get::<_, String>(15)?,
+                "outcome": r.get::<_, String>(16)?,
+                "error_code": r.get::<_, Option<String>>(17)?,
+                "input": r.get::<_, Option<i64>>(18)?,
+                "output": r.get::<_, Option<i64>>(19)?,
+                "cached": r.get::<_, Option<i64>>(20)?,
+                "cache_write": r.get::<_, Option<i64>>(21)?,
+                "reasoning": r.get::<_, Option<i64>>(22)?,
+                "total": r.get::<_, Option<i64>>(23)?,
             }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -656,6 +746,7 @@ mod tests {
                     cache_write: None,
                     reasoning: Some(10),
                     total: Some(150),
+                    quality: Some(UsageQuality::Exact),
                 }),
                 source: UsageSource::Provider,
                 outcome: UsageOutcome::Succeeded,
@@ -757,9 +848,11 @@ mod tests {
             .iter()
             .find(|r| r.agent_ref == "default/dev")
             .unwrap();
-        assert_eq!(dev.requests, 4);
+        assert_eq!(dev.request_count, 4);
         assert_eq!(dev.reported_requests, 3);
         assert_eq!(dev.missing_requests, 1);
+        assert_eq!(dev.turn_count, 0);
+        assert!(dev.has_known_usage);
         assert_eq!(dev.execution_tokens, 150);
         assert_eq!(dev.participation_tokens, 30);
         assert_eq!(dev.judgment_tokens, 30);
@@ -767,23 +860,30 @@ mod tests {
         assert_eq!(dev.auxiliary_tokens, 130);
         assert_eq!(dev.cached, 60);
         assert_eq!(dev.reasoning, 10);
-        assert_eq!(dev.total_tokens, 280);
+        assert_eq!(dev.total_tokens, Some(280));
 
         let coder = agents
             .iter()
             .find(|r| r.agent_ref == "default/coder")
             .unwrap();
-        assert_eq!(coder.requests, 2);
+        assert_eq!(coder.request_count, 1);
         assert_eq!(coder.reported_requests, 1);
-        assert_eq!(coder.missing_requests, 1);
+        assert_eq!(coder.missing_requests, 0);
+        assert_eq!(coder.turn_count, 1);
+        assert_eq!(coder.reported_turns, 0);
+        assert_eq!(coder.missing_turns, 1);
+        assert!(coder.has_known_usage);
         assert_eq!(coder.model_review_tokens, 50);
         assert_eq!(coder.judgment_tokens, 50);
-        assert_eq!(coder.total_tokens, 50);
+        assert_eq!(coder.total_tokens, Some(50));
 
-        assert_eq!(total.requests, 6);
+        assert_eq!(total.request_count, 5);
+        assert_eq!(total.turn_count, 1);
+        assert_eq!(total.missing_requests, 1);
+        assert_eq!(total.missing_turns, 1);
         assert_eq!(total.judgment_tokens, 80);
         assert_eq!(total.auxiliary_tokens, 180);
-        assert_eq!(total.total_tokens, 330);
+        assert_eq!(total.total_tokens, Some(330));
 
         let missing = list(
             home.path(),
@@ -794,6 +894,87 @@ mod tests {
         )
         .unwrap();
         assert_eq!(missing.len(), 2);
+        assert!(missing.iter().any(|r| r["unit_kind"] == "turn"));
+        assert!(missing.iter().any(|r| r["unit_kind"] == "request"));
+    }
+
+    #[test]
+    fn missing_write_never_clobbers_confirmed_usage_and_overflow_is_safe() {
+        let home = tempfile::tempdir().unwrap();
+        let now = now_ms();
+        let review = meta("default/a", UsagePurpose::ModelReview, "codex", "native");
+        record_attempt(
+            home.path(),
+            &review,
+            UsageAttempt {
+                attempt_no: 1,
+                started_ms: now,
+                finished_ms: now,
+                model_agent: None,
+                usage: Some(&TokenUsage {
+                    input: Some(80),
+                    output: Some(20),
+                    total: Some(100),
+                    quality: Some(UsageQuality::Exact),
+                    ..Default::default()
+                }),
+                source: UsageSource::Provider,
+                outcome: UsageOutcome::Succeeded,
+                error_code: None,
+            },
+        );
+        // Simulate a late canceled/missing write for the same unit_id.
+        record_attempt(
+            home.path(),
+            &review,
+            UsageAttempt {
+                attempt_no: 1,
+                started_ms: now,
+                finished_ms: now,
+                model_agent: None,
+                usage: None,
+                source: UsageSource::Unavailable,
+                outcome: UsageOutcome::Canceled,
+                error_code: Some("canceled"),
+            },
+        );
+        let overflow_meta = meta("default/b", UsagePurpose::Execution, "native", "native");
+        record_attempt(
+            home.path(),
+            &overflow_meta,
+            UsageAttempt {
+                attempt_no: 1,
+                started_ms: now,
+                finished_ms: now,
+                model_agent: None,
+                usage: Some(&TokenUsage {
+                    total: Some(u64::MAX),
+                    quality: Some(UsageQuality::Exact),
+                    ..Default::default()
+                }),
+                source: UsageSource::Provider,
+                outcome: UsageOutcome::Succeeded,
+                error_code: None,
+            },
+        );
+
+        let report = summary(home.path(), &UsageFilter::default()).unwrap();
+        let agents: Vec<UsageRow> = serde_json::from_value(report["agents"].clone()).unwrap();
+        let a = agents.iter().find(|r| r.agent_ref == "default/a").unwrap();
+        assert_eq!(a.total_tokens, Some(100));
+        let b = agents.iter().find(|r| r.agent_ref == "default/b").unwrap();
+        assert!(!b.has_known_usage);
+        assert_eq!(b.total_tokens, None);
+        let b_rows = list(
+            home.path(),
+            &UsageFilter {
+                agent: Some("default/b".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(b_rows.len(), 1);
+        assert_eq!(b_rows[0]["error_code"], "count_overflow");
     }
 
     #[test]

@@ -90,8 +90,10 @@ impl PermissionLoop {
         store: &ApprovalStore,
         id: &str,
         context: Value,
-        usage_meta: crate::token_usage::UsageMeta,
+        mut usage_meta: crate::token_usage::UsageMeta,
     ) -> anyhow::Result<Box<dyn PermissionPolicy>> {
+        // Every review launch gets its own logical_id so policy reloads never clobber prior attempts.
+        usage_meta.logical_id = format!("model_review:{id}:{}", uuid::Uuid::new_v4().simple());
         store.native_policy(id, &self.config, self.reviewer_fingerprint())?;
         Ok(match self.config.mode {
             PermissionMode::Manual => Box::new(policy::Manual),
@@ -168,7 +170,10 @@ impl PermissionLoop {
             task_id: scope.task.as_ref().map(|t| t.id.clone()),
             work_id: scope.task.as_ref().and_then(|t| t.work_id.clone()),
             run_id: Some(scope.run_id.clone()),
-            root_run_id: Some(scope.run_id.clone()),
+            root_run_id: scope
+                .root_run_id
+                .clone()
+                .or_else(|| Some(scope.run_id.clone())),
             run_call_id: None,
             approval_id: Some(item.id.clone()),
             session_scope: None,

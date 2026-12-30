@@ -149,7 +149,7 @@ fn anthropic_round_trip_keeps_thinking_for_replay_and_caches_the_prefix() {
     assert_eq!(message["_agt_total_tokens"], 105);
     assert_eq!(
         message["_agt_usage"],
-        json!({"input": 100, "output": 5, "cached": 90, "total": 105})
+        json!({"input": 100, "output": 5, "cached": 90, "total": 105, "quality": "derived"})
     );
     // The next step sends the thinking block back unchanged, then the tool result.
     let blocks = message["_anthropic_content"].clone();
@@ -273,7 +273,7 @@ fn gemini_round_trip_names_tool_results_and_keeps_thought_signatures() {
     assert_eq!(message["_agt_total_tokens"], 120);
     assert_eq!(
         message["_agt_usage"],
-        json!({"input": 100, "output": 5, "total": 120})
+        json!({"input": 100, "output": 5, "total": 120, "quality": "exact"})
     );
     let parts = message["_gemini_parts"].clone();
     let next = vec![

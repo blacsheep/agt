@@ -142,6 +142,7 @@ pub(crate) fn execute(
             .as_ref()
             .map(|t| t.conversation_id.to_string()),
         state: tools::ToolState::default(),
+        owner_engine: &effective_config.engine,
         stopped: &stopped,
         deadline,
     };

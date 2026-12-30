@@ -20,6 +20,8 @@ pub struct TokenUsage {
     pub reasoning: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<UsageQuality>,
 }
 
 impl TokenUsage {
@@ -39,6 +41,7 @@ impl TokenUsage {
     pub fn from_total(total: u64) -> Self {
         Self {
             total: (total > 0).then_some(total),
+            quality: (total > 0).then_some(UsageQuality::Exact),
             ..Default::default()
         }
     }

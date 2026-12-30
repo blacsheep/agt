@@ -61,7 +61,13 @@ impl Protocol for Chat {
             Some("stop" | "tool_calls") if message["refusal"].is_null() => {
                 Ok(attach_usage(message.clone(), &response["usage"], false))
             }
-            _ => Err(incomplete()),
+            _ => {
+                crate::model::set_error_usage(crate::model::parse_openai_usage(
+                    &response["usage"],
+                    false,
+                ));
+                Err(incomplete())
+            }
         }
     }
 
@@ -106,7 +112,16 @@ impl Protocol for Responses {
     }
 
     fn message(&self, response: &Value) -> Result<Value> {
-        responses_message(response).map(|message| attach_usage(message, &response["usage"], true))
+        match responses_message(response) {
+            Ok(message) => Ok(attach_usage(message, &response["usage"], true)),
+            Err(err) => {
+                crate::model::set_error_usage(crate::model::parse_openai_usage(
+                    &response["usage"],
+                    true,
+                ));
+                Err(err)
+            }
+        }
     }
 
     fn decoder(&self) -> Box<dyn StreamDecoder> {
@@ -273,6 +288,10 @@ impl StreamDecoder for ChatStream {
             "incomplete event stream".into(),
         ))
     }
+
+    fn partial_usage(&self) -> Option<agt_core::TokenUsage> {
+        crate::model::parse_openai_usage(&self.usage, false)
+    }
 }
 
 struct ResponsesStream;
@@ -288,8 +307,20 @@ impl StreamDecoder for ResponsesStream {
                 return responses_message(&value["response"])
                     .map(|m| Some(attach_usage(m, &value["response"]["usage"], true)));
             }
-            Some("response.failed") => return Err(provider_error()),
-            Some("response.incomplete") => return Err(incomplete()),
+            Some("response.failed") => {
+                crate::model::set_error_usage(crate::model::parse_openai_usage(
+                    &value["response"]["usage"],
+                    true,
+                ));
+                return Err(provider_error());
+            }
+            Some("response.incomplete") => {
+                crate::model::set_error_usage(crate::model::parse_openai_usage(
+                    &value["response"]["usage"],
+                    true,
+                ));
+                return Err(incomplete());
+            }
             Some("response.output_text.delta") => {
                 if let Some(text) = value["delta"].as_str() {
                     progress(ModelEvent::Text(text))?;

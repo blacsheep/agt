@@ -107,6 +107,8 @@ pub struct Approval {
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Scope {
     pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_run_id: Option<String>,
     pub execution_id: String,
     pub task: Option<ScheduledTask>,
     pub conversation: Option<String>,
@@ -116,6 +118,10 @@ impl Scope {
     pub(crate) fn new(record: &RunRecord, task: Option<&ScheduledTask>) -> Self {
         Self {
             run_id: record.id.clone(),
+            root_run_id: record
+                .parent_run_id
+                .clone()
+                .or_else(|| Some(record.id.clone())),
             execution_id: uuid::Uuid::new_v4().to_string(),
             task: task.cloned(),
             conversation: record
