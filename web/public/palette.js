@@ -2,7 +2,7 @@
 window.AgtPalette = (() => {
   const dialog = document.querySelector('#palette'), input = document.querySelector('#palette-input'), list = document.querySelector('#palette-list');
   let entries = [], index = 0;
-  const pages = [['chat', $t('会话空间'), $t('聊天、群聊与私聊')], ['agents', $t('Agent 团队'), $t('创建、编辑和启停 Agent')], ['observer', $t('Agent 会话'), $t('只读查看 Agent 的对话')], ['interactions', $t('交互观察'), $t('协作网络与消息流')], ['resources', $t('资源库'), $t('模型、Prompt、Skills、MCP')], ['settings', $t('运行设置'), $t('调度、权限、记忆与本机执行')]];
+  const pages = [['chat', $t('会话空间'), $t('聊天、群聊与私聊')], ['agents', $t('Agent 团队'), $t('创建、编辑和启停 Agent')], ['observer', $t('Agent 会话'), $t('只读查看 Agent 的对话')], ['interactions', $t('交互观察'), $t('协作网络与消息流')], ['usage', $t('Token 用量'), $t('按 Agent 查看执行、自动判断与压缩消耗')], ['resources', $t('资源库'), $t('模型、Prompt、Skills、MCP')], ['settings', $t('运行设置'), $t('调度、权限、记忆与本机执行')]];
   const icon = { page: '◧', chat: '#', direct: '@', action: '›', agent: '✦' };
 
   function collect() {

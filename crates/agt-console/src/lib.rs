@@ -351,6 +351,7 @@ mod tests {
         for required in [
             "index.html",
             "app.js",
+            "usage.js",
             "style.css",
             "i18n.js",
             "locales/en.js",
