@@ -208,7 +208,11 @@ pub(crate) fn record_attempt(home: &Path, meta: &UsageMeta, attempt: UsageAttemp
     let cached = to_i64(usage.and_then(|u| u.cached), &mut overflow);
     let cache_write = to_i64(usage.and_then(|u| u.cache_write), &mut overflow);
     let reasoning = to_i64(usage.and_then(|u| u.reasoning), &mut overflow);
-    let total = to_i64(usage.and_then(|u| u.total), &mut overflow);
+    let total = if overflow {
+        None
+    } else {
+        to_i64(usage.and_then(|u| u.total), &mut overflow)
+    };
     let quality = if overflow {
         UsageQuality::Missing
     } else if let Some(u) = usage {

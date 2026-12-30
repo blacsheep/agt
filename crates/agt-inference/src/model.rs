@@ -275,7 +275,7 @@ pub fn clear_error_usage() {
 }
 
 /// Save usage observed during a failed or incomplete request on this thread.
-pub(crate) fn set_error_usage(usage: Option<agt_core::TokenUsage>) {
+pub fn set_error_usage(usage: Option<agt_core::TokenUsage>) {
     if let Some(u) = usage
         && !u.is_empty()
     {

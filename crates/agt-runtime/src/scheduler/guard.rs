@@ -156,7 +156,7 @@ impl ModelClient for ScheduledModel<'_> {
         })? {
             return Err(RuntimeError::Stopped(crate::StopCode::token(&self.token)));
         }
-        let response = self
+        let mut response = self
             .inner
             .complete_stream(agent, messages, tools, &mut |event| {
                 if self.token.is_canceled() {
@@ -165,8 +165,16 @@ impl ModelClient for ScheduledModel<'_> {
                 progress(event)
             })?;
         if self.token.is_canceled() {
+            let (_, usage) = agt_inference::model::take_usage(&mut response);
+            agt_inference::model::set_error_usage(usage);
             return Err(RuntimeError::Stopped(crate::StopCode::token(&self.token)));
         }
-        guarded(&self.home, &self.task, || Ok(response))
+        let checked = guarded(&self.home, &self.task, || Ok(()));
+        if let Err(err) = checked {
+            let (_, usage) = agt_inference::model::take_usage(&mut response);
+            agt_inference::model::set_error_usage(usage);
+            return Err(err);
+        }
+        Ok(response)
     }
 }

@@ -75,7 +75,11 @@ impl Protocol for Gemini {
         for chunk in &chunks {
             stream.event(chunk, &mut |_| Ok(()))?;
         }
-        stream.finish(true)
+        let result = stream.finish(true);
+        if result.is_err() {
+            crate::model::set_error_usage(stream.partial_usage());
+        }
+        result
     }
 
     fn decoder(&self) -> Box<dyn StreamDecoder> {
@@ -284,7 +288,14 @@ impl StreamDecoder for Stream {
     }
 
     fn partial_usage(&self) -> Option<agt_core::TokenUsage> {
-        (!self.usage.is_empty()).then(|| self.usage.clone())
+        if self.usage.is_empty() {
+            return None;
+        }
+        let mut usage = self.usage.clone();
+        // Mid-stream Gemini snapshots cannot prove finality; preserve breakdowns without a reported total.
+        usage.total = None;
+        usage.quality = Some(agt_core::UsageQuality::Missing);
+        Some(usage)
     }
 }
 

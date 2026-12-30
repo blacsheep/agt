@@ -303,10 +303,16 @@ impl StreamDecoder for ResponsesStream {
         progress: &mut dyn FnMut(ModelEvent<'_>) -> Result<()>,
     ) -> Result<Option<Value>> {
         match value["type"].as_str() {
-            Some("response.completed") => {
-                return responses_message(&value["response"])
-                    .map(|m| Some(attach_usage(m, &value["response"]["usage"], true)));
-            }
+            Some("response.completed") => match responses_message(&value["response"]) {
+                Ok(m) => return Ok(Some(attach_usage(m, &value["response"]["usage"], true))),
+                Err(err) => {
+                    crate::model::set_error_usage(crate::model::parse_openai_usage(
+                        &value["response"]["usage"],
+                        true,
+                    ));
+                    return Err(err);
+                }
+            },
             Some("response.failed") => {
                 crate::model::set_error_usage(crate::model::parse_openai_usage(
                     &value["response"]["usage"],

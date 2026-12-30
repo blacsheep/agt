@@ -46,6 +46,19 @@ fn read_events(
     stall: Duration,
     progress: &mut dyn FnMut(ModelEvent<'_>) -> Result<()>,
 ) -> Result<Value> {
+    let result = read_events_inner(input, decoder.as_mut(), stall, progress);
+    if result.is_err() {
+        crate::model::set_error_usage(decoder.partial_usage());
+    }
+    result
+}
+
+fn read_events_inner(
+    input: impl Read,
+    decoder: &mut dyn crate::protocol::StreamDecoder,
+    stall: Duration,
+    progress: &mut dyn FnMut(ModelEvent<'_>) -> Result<()>,
+) -> Result<Value> {
     let last_output = Cell::new(None::<Instant>);
     let progress = &mut |event: ModelEvent<'_>| {
         match event {
@@ -74,7 +87,7 @@ fn read_events(
             // A last event may end at EOF without its blank line.
             if !data.is_empty() {
                 let event = std::mem::take(&mut data);
-                if let Some(message) = handle(&event, decoder.as_mut(), progress)? {
+                if let Some(message) = handle(&event, decoder, progress)? {
                     return Ok(message);
                 }
             }
@@ -100,19 +113,10 @@ fn read_events(
         }
         let event = std::mem::take(&mut data);
         if event == "[DONE]" {
-            let res = decoder.finish(true);
-            if res.is_err() {
-                crate::model::set_error_usage(decoder.partial_usage());
-            }
-            return res;
+            return decoder.finish(true);
         }
-        match handle(&event, decoder.as_mut(), progress) {
-            Ok(Some(message)) => return Ok(message),
-            Ok(None) => {}
-            Err(err) => {
-                crate::model::set_error_usage(decoder.partial_usage());
-                return Err(err);
-            }
+        if let Some(message) = handle(&event, decoder, progress)? {
+            return Ok(message);
         }
     }
 }

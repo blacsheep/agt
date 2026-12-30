@@ -384,7 +384,11 @@ impl StreamDecoder for Stream {
     }
 
     fn partial_usage(&self) -> Option<agt_core::TokenUsage> {
-        parse_anthropic_usage(&Value::Object(self.usage.clone()))
+        let mut usage = parse_anthropic_usage(&Value::Object(self.usage.clone()))?;
+        // Mid-stream Anthropic snapshots may have incomplete cumulative output; never report as complete total.
+        usage.total = None;
+        usage.quality = Some(agt_core::UsageQuality::Missing);
+        Some(usage)
     }
 }
 
