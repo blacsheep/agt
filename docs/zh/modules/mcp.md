@@ -11,9 +11,9 @@
 
 ## 作用
 
-MCP 资源描述如何启动（stdio）或连接（HTTP）一个 [Model Context Protocol](https://modelcontextprotocol.io) 服务。把它挂载到 Native Agent 上，Agent 就能调用它的工具。每次执行开始时，Agent 会连接自己的 MCP 服务；每次调用都会按工具的输入 schema 和[审批策略](./permissions.md)检查。
+MCP 资源描述如何启动（stdio）或连接（HTTP）一个 [Model Context Protocol](https://modelcontextprotocol.io) 服务。把它挂载到 Native Agent 或 Harness Agent（如 Codex、Claude Code、OpenCode、Antigravity、Pi）上，Agent 就能调用它的工具。每次执行开始时，AGT 会连接该 Agent 挂载的 MCP 服务；对 Harness Agent，这些服务会通过 AGT 的本地桥接工具（`framework_mcp_<server>_<tool>_<hash>`）代理暴露。每次调用都会按工具的输入 schema 和[审批策略](./permissions.md)检查。
 
-注册服务不会让任何人获得使用权；只有挂载了它的 Agent 才能使用。Harness Agent（Codex、Claude Code、DeepSeek Harness）不使用这些资源，请在 Harness 中配置 MCP。
+注册服务不会让任何人获得使用权；只有挂载了它的 Agent 才能使用。除 AGT 托管的 MCP 资源外，Harness Agent 仍可继续使用其自身配置中的原生 MCP。
 
 ## 怎么用
 
@@ -27,7 +27,7 @@ agt mcp probe files                       # 启动服务并列出工具
 agt agent update researcher --add-mcp files
 ```
 
-**Agent 工具：** 用 `resource_write` 注册，用 `mcp_probe` 检查，用 `resource_write(kind="agent", data={}, add={"mcps":["files"]})` 挂载。见 [MCP 工具](../guide/mcp.md#让-agent-自己造工具)。
+**Agent 工具（Native）：** 用 `resource_write` 注册，用 `mcp_probe` 检查，用 `resource_write(kind="agent", data={}, add={"mcps":["files"]})` 挂载。Harness Agent 默认不暴露 `mcp_probe`，请改用 CLI 检查。见 [MCP 工具](../guide/mcp.md#让-agent-自己造工具)。
 
 ## 常用参数
 
@@ -115,10 +115,10 @@ agt agent update researcher --add-mcp files
 - 工具参数首先按服务的输入 schema（默认 JSON Schema 2020-12）校验。无效调用会把错误返回给模型，不会到达服务或审批队列。
 - schema 不能加载外部引用。
 - 每次调用都要经过[审批](./permissions.md)。如果想让服务自己的 `readOnlyHint` 生效，在它的 `mcpServers` 配置里加上 `"trust_read_only_hint": true`（stdio 和 HTTP 都支持）。之后这个服务标为只读的工具不再需要审批，其他工具照常审批。这个标注来自服务本身，只对你信任的服务开启。
-- 拥有 `resource_management` 的 Agent 修改自己的 MCP 服务时，新工具在当前这批工具调用结束后加载。加载失败时保留旧工具，并告知原因。
+- 拥有 `resource_management` 的 Native Agent 修改自己的 MCP 服务时，新工具在当前这批工具调用结束后加载。加载失败时保留旧工具，并告知原因。Harness Agent 的 MCP 挂载变更在新执行中生效。
 
 ## 相关模块
 
 - [Agent](./agent.md)：挂载服务
 - [权限审批](./permissions.md)：每次调用的审批
-- [Harness](./harness.md)：使用自身 MCP 配置的 Harness Agent
+- [Harness](./harness.md)：通过 AGT 桥接使用挂载 MCP，同时保留自身 MCP 配置

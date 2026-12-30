@@ -52,7 +52,7 @@ agt harness resource test reviewer      # 检查可执行文件确实是 Claude 
 
 | 可用 | 不可用 |
 | --- | --- |
-| 角色 Prompt 和 Skills | agt 的 MCP 资源（请在 Claude Code 里配置 MCP） |
+| 角色 Prompt、Skill 索引和 agt 的 MCP 资源（经 AGT 桥接；同时保留 Claude Code 原生 MCP） | 显式 delegate 允许名单 |
 | `resource_management` 和 `task_collaboration` 工具 | `local_execution`（Claude Code 有自己的终端） |
 | 消息、记忆和任务工具 | 响应策略 `all`（只支持 `mentioned` 和 `manual`） |
 | `/stop`、`/new`、`/status`，回复实时预览 | `/compact`、`/rename`、`/skills`、`/mcp`、`/permissions` |

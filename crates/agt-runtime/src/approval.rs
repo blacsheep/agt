@@ -305,9 +305,12 @@ impl ApprovalStore {
             self.change(id, None, Some(Delivery::Invalidated))?;
             return self.raw(id);
         }
+        let ts = now();
+        // Renew leases for this item and any live sibling approvals in the same run
+        // so a blocking MCP approval wait never expires another active request's lease.
         self.db.execute(
-            "UPDATE approvals SET lease_until=?2 WHERE id=?1 AND lease_until>?3 AND lease_until<?4",
-            params![id, now() + 30_000, now(), now() + 25_000],
+            "UPDATE approvals SET lease_until=?2 WHERE run_id=?1 AND lease_until>?3 AND lease_until<?4 AND json_extract(value,'$.delivery') IN ('not_sent','sending','sent')",
+            params![item.run_id, ts + 30_000, ts, ts + 25_000],
         )?;
         Ok(item)
     }
@@ -340,6 +343,17 @@ impl ApprovalStore {
             }
             result => result,
         }
+    }
+    pub(crate) fn invalidate_item(&self, id: &str) -> Result<()> {
+        let item = self.raw(id)?;
+        if !item.delivery.is_final() {
+            self.change(
+                &item.id,
+                item.decision.is_none().then_some(ApprovalState::Canceled),
+                Some(item.delivery.abandoned()),
+            )?;
+        }
+        Ok(())
     }
     pub(crate) fn invalidate_run(&self, run: &str) -> Result<()> {
         for item in self.all()? {

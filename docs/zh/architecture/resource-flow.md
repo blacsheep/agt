@@ -36,7 +36,7 @@ Skill 单独变化不会重启现有 MCP 连接。MCP 变化时，候选连接�
 | Native Run 修改另一个 Agent | 该 Agent 的后续新 Run 加载，不刷新它当前执行 |
 | Web/CLI 修改配置 | 后续新 Run 加载，不向当前 Run 注入刷新 |
 | Model、Provider、基础 Prompt、内置能力、委派配置 | 不随 MCP/Skill 刷新改变当前 Run |
-| Harness 执行 | 不使用 Native 能力刷新；AGT MCP 挂载仍不支持，已有会话保留其配置语义 |
+| Harness 执行 | 不使用 Native 批次内能力刷新；挂载的 AGT MCP 经本地桥接暴露，配置变更在新执行中生效 |
 
 管理员实时切换审批策略的既有行为独立保留。能力刷新不会扩大 Framework 能力。MCP 使用范围由 Agent 装配决定，未装配的工具不可调用；具体调用仍经过权限审批，没有绑定或 Discussion 的 MCP 总开关。资源的 `revision` 与 Run 的 `config_fingerprint` 也不是同一个标识：前者检测资源编辑冲突，后者检查执行及恢复配置。
 

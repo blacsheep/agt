@@ -11,9 +11,9 @@
 
 ## What it does
 
-An MCP resource describes how to start (stdio) or reach (HTTP) one [Model Context Protocol](https://modelcontextprotocol.io) server. Attach it to native agents, and they can call its tools. Each run connects to the agent's MCP servers at the start, and every call is checked against the tool's input schema and the [approval policy](./permissions.md).
+An MCP resource describes how to start (stdio) or reach (HTTP) one [Model Context Protocol](https://modelcontextprotocol.io) server. Attach it to native agents or harness agents (such as Codex, Claude Code, OpenCode, Antigravity, or Pi), and they can call its tools. Each run connects to the agent's mounted MCP servers at the start; for harness agents, AGT proxies them through local bridge tools (`framework_mcp_<server>_<tool>_<hash>`). Every call is checked against the tool's input schema and the [approval policy](./permissions.md).
 
-Registering a server does not give anyone access; only agents it is attached to can use it. Harness agents (Codex, Claude Code, DeepSeek Harness) do not use these resources; configure MCP in the harness instead.
+Registering a server does not give anyone access; only agents it is attached to can use it. Alongside AGT-managed MCP resources, harness agents can still use MCP servers configured directly in the harness itself.
 
 ## How to use it
 
@@ -27,7 +27,7 @@ agt mcp probe files                       # start it and list its tools
 agt agent update researcher --add-mcp files
 ```
 
-**Agent tools:** register with `resource_write`, check with `mcp_probe`, attach with `resource_write(kind="agent", data={}, add={"mcps":["files"]})`. See [MCP tools](../guide/mcp.md#let-agents-build-their-own-tools).
+**Agent tools (native):** register with `resource_write`, check with `mcp_probe`, attach with `resource_write(kind="agent", data={}, add={"mcps":["files"]})`. Harness agents do not expose `mcp_probe` by default; probe from the CLI instead. See [MCP tools](../guide/mcp.md#let-agents-build-their-own-tools).
 
 ## Common parameters
 
@@ -115,10 +115,10 @@ Environment variables are read when agt connects, from the environment of the We
 - Tool arguments are validated against the server's input schema (JSON Schema 2020-12 by default) before anything else. Invalid calls return an error to the model and never reach the server or the approval queue.
 - Schemas may not load external references.
 - Every call goes through [approval](./permissions.md). To let a server's own `readOnlyHint` count, add `"trust_read_only_hint": true` to its entry in `mcpServers` (stdio or HTTP). Tools that server marks read-only then run without approval; its other tools are still reviewed. Only set this for servers you trust, since the hint comes from the server itself.
-- When an agent with `resource_management` changes its own MCP servers, the new tools load after its current batch of tool calls. If loading fails, it keeps the old tools and is told why.
+- When a native agent with `resource_management` changes its own MCP servers, the new tools load after its current batch of tool calls. If loading fails, it keeps the old tools and is told why. Harness agents apply MCP mount changes on new runs.
 
 ## Related modules
 
 - [Agent](./agent.md): attaching servers
 - [Permissions](./permissions.md): approval of each call
-- [Harness](./harness.md): harness agents, which use their own MCP configuration
+- [Harness](./harness.md): harness agents, which can use mounted MCP via AGT's bridge alongside their own MCP configuration

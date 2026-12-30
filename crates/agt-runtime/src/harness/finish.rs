@@ -39,18 +39,36 @@ impl HarnessRun<'_> {
                 .execution
                 .as_ref()
                 .is_some_and(|e| e["turn_status"] == "completed");
-        let result = (if completion_won {
-            execution_lock.check().map_err(error)
-        } else {
-            self.check()
-        })
-        .and_then(|_| {
-            if state.awaiting && self.completed.get() {
-                Ok(String::new())
+        let result = if let Some(stopped) = &state.stopped {
+            let (err, code) = match stopped {
+                RuntimeError::Stopped(code) => (RuntimeError::Stopped(*code), *code),
+                _ => (
+                    RuntimeError::Canceled,
+                    crate::StopCode::CancellationRequested,
+                ),
+            };
+            // Always preserve the runtime stop cause even if the engine subsequently returned an error.
+            if let Some(termination) = &mut record.termination {
+                termination.code = code;
+                termination.source = code.source().into();
             } else {
-                result.map_err(error)
+                record.termination = Some(crate::Termination::new(code));
             }
-        });
+            Err(err)
+        } else {
+            (if completion_won {
+                execution_lock.check().map_err(error)
+            } else {
+                self.check()
+            })
+            .and_then(|_| {
+                if state.awaiting && self.completed.get() {
+                    Ok(String::new())
+                } else {
+                    result.map_err(error)
+                }
+            })
+        };
         invocation.finish(
             if result.is_ok() {
                 crate::CallState::Succeeded
@@ -91,8 +109,11 @@ impl HarnessRun<'_> {
                 crate::scheduler::guarded(home, t, || Ok(()))?;
             }
             let session = sessions.get(scope).map_err(error)?;
-            record.config_fingerprint =
-                prepared.fingerprint(&session.config, session.worktree.as_ref())?;
+            record.config_fingerprint = prepared.fingerprint(
+                &session.config,
+                session.worktree.as_ref(),
+                &self.mcp_tools,
+            )?;
             record.state = crate::RunState::Suspended;
             record.progress = None;
             store.save_checkpoint(
@@ -103,6 +124,9 @@ impl HarnessRun<'_> {
                         .session_id
                         .ok_or_else(|| error("completed turn has no thread"))?,
                     config_fingerprint: record.config_fingerprint.clone(),
+                    static_config_fingerprint: Some(
+                        prepared.static_fingerprint(&session.config, session.worktree.as_ref())?,
+                    ),
                 },
             )?;
             execution_lock

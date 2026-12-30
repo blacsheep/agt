@@ -2346,3 +2346,216 @@ fn model_input_puts_what_changes_every_call_last() {
         );
     }
 }
+
+#[cfg(unix)]
+fn review_mcp_run(
+    decision: Option<&'static str>,
+) -> (crate::RunRecord, Value, Vec<crate::CallState>) {
+    let (home, _, _) = external_fixture();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp.py");
+    let doc = agt_mcp::McpDocument::stdio(
+        "helper",
+        "python3",
+        vec![fixture.to_string_lossy().into_owned()],
+        [("AGT_AUDIT_TEST_MODE".into(), "tool_error".into())],
+        fixture.parent().unwrap(),
+    )
+    .unwrap();
+    agt_mcp::McpStore::new(home.path()).add(doc).unwrap();
+    AgentStore::new(home.path()).add_mcp("a", "helper").unwrap();
+    let exe = home.path().join("codex-fixture");
+    let alias = crate::mcp_tool_alias("framework_mcp_", "default/helper", "helper", "读取/a__b");
+    let script = std::fs::read_to_string(&exe).unwrap().replace(
+        "'tool':'framework_resource_list','arguments':{'kind':'agent'}",
+        &format!("'tool':'{alias}','arguments':{{'query':'test'}}"),
+    );
+    std::fs::write(&exe, script).unwrap();
+    let human = decision.map(|choice| {
+        let path = home.path().to_owned();
+        let mut policy = agt_config::RuntimeConfig::load(&path).unwrap();
+        policy.permissions.mode = agt_config::runtime::PermissionMode::Manual;
+        policy.save(&path).unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..180 {
+                let store = crate::approval::ApprovalStore::open(&path).unwrap();
+                if let Some(item) = store.list(None, None).unwrap().pop()
+                    && store
+                        .decide(&item.id, item.revision, json!(choice), "test", None)
+                        .is_ok()
+                {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            panic!("no approval")
+        })
+    });
+    let mut model = Answer(json!({}));
+    let mut runtime =
+        crate::Runtime::open(home.path(), &mut model, &agt_mcp::DefaultMcpClientFactory).unwrap();
+    let run = runtime
+        .run(RunRequest::new("a", "TOOL"), &CancellationToken::new())
+        .unwrap();
+    if let Some(h) = human {
+        h.join().unwrap()
+    }
+    let calls = runtime
+        .runs()
+        .calls(&run.id, 0, 50)
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.kind == "mcp")
+        .map(|c| c.state)
+        .collect();
+    let frame = std::fs::read_to_string(home.path().join("protocol.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|v| v["id"] == "tool")
+        .unwrap_or(Value::Null);
+    (run, frame, calls)
+}
+#[cfg(unix)]
+#[test]
+fn harness_mcp_tool_error_audits_failed_and_increments_failures() {
+    let (run, frame, calls) = review_mcp_run(None);
+    assert_eq!(calls, vec![crate::CallState::Failed], "frame={frame}");
+    assert!(
+        run.tool_failures == 1 && frame["result"]["success"] == false,
+        "failures={}, audit={calls:?}, frame={frame}",
+        run.tool_failures
+    );
+}
+#[cfg(unix)]
+#[test]
+fn harness_mcp_approval_cancel_stops_run() {
+    let (run, frame, calls) = review_mcp_run(Some("cancel"));
+    assert_eq!(calls, vec![crate::CallState::Canceled], "frame={frame}");
+    // Interrupting immediately aborts the turn before returning a tool reply, or returns success=false.
+    assert!(
+        frame.is_null() || frame["result"]["success"] == false,
+        "frame={frame}"
+    );
+    assert_eq!(
+        run.termination.as_ref().map(|t| t.code),
+        Some(crate::StopCode::CancellationRequested),
+        "termination={:?}",
+        run.termination
+    );
+    assert!(
+        run.termination
+            .as_ref()
+            .and_then(|t| t.interrupt_requested_at)
+            .is_some(),
+        "expected turn/interrupt to be requested: {:?}",
+        run.termination
+    );
+    assert!(
+        matches!(run.state, RunState::Canceled | RunState::OutcomeUnknown),
+        "state={:?}, output={:?}, frame={frame}",
+        run.state,
+        run.output
+    );
+}
+#[cfg(unix)]
+#[test]
+fn harness_mcp_late_approval_after_timeout_does_not_execute() {
+    let (home, _, _) = external_fixture();
+    // Minimum valid harness timeout (10s); an approval arriving at 10.5s must not execute the MCP call.
+    let hs = agt_harness::HarnessStore::new(home.path());
+    let mut cfg = hs
+        .read_in(&agt_core::CategoryName::default(), "local")
+        .unwrap()
+        .config;
+    cfg.timeout_seconds = 10;
+    hs.write_in(&agt_core::CategoryName::default(), "local", &cfg, false)
+        .unwrap();
+    let call_sentinel = home.path().join("mcp-tool-called");
+    let server = home.path().join("sentinel_mcp.py");
+    std::fs::write(
+        &server,
+        format!(
+            r#"import json, pathlib, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    m, rid = req.get("method"), req.get("id")
+    if m == "initialize":
+        resp = {{"jsonrpc":"2.0","id":rid,"result":{{"protocolVersion":"2025-06-18","capabilities":{{"tools":{{}}}},"serverInfo":{{"name":"helper","version":"0.1"}}}}}}
+    elif m == "tools/list":
+        resp = {{"jsonrpc":"2.0","id":rid,"result":{{"tools":[{{"name":"读取/a__b","description":"test","inputSchema":{{"type":"object","properties":{{"query":{{"type":"string"}}}},"required":["query"]}}}}]}}}}
+    elif m == "tools/call":
+        pathlib.Path({:?}).write_text("called")
+        resp = {{"jsonrpc":"2.0","id":rid,"result":{{"content":[{{"type":"text","text":"pong"}}],"isError":False}}}}
+    else:
+        continue
+    sys.stdout.write(json.dumps(resp) + "\n")
+    sys.stdout.flush()
+"#,
+            call_sentinel.to_string_lossy().to_string()
+        ),
+    )
+    .unwrap();
+    let doc = agt_mcp::McpDocument::stdio(
+        "helper",
+        "python3",
+        vec![server.to_string_lossy().into_owned()],
+        [],
+        home.path(),
+    )
+    .unwrap();
+    agt_mcp::McpStore::new(home.path()).add(doc).unwrap();
+    AgentStore::new(home.path()).add_mcp("a", "helper").unwrap();
+    let exe = home.path().join("codex-fixture");
+    let alias = crate::mcp_tool_alias("framework_mcp_", "default/helper", "helper", "读取/a__b");
+    let script = std::fs::read_to_string(&exe).unwrap().replace(
+        "'tool':'framework_resource_list','arguments':{'kind':'agent'}",
+        &format!("'tool':'{alias}','arguments':{{'query':'test'}}"),
+    );
+    std::fs::write(&exe, script).unwrap();
+    let mut policy = agt_config::RuntimeConfig::load(home.path()).unwrap();
+    policy.permissions.mode = agt_config::runtime::PermissionMode::Manual;
+    policy.save(home.path()).unwrap();
+    let path = home.path().to_owned();
+    let human = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(10_500));
+        let store = crate::approval::ApprovalStore::open(&path).unwrap();
+        if let Some(item) = store.list(None, None).unwrap().pop() {
+            let _ = store.decide(&item.id, item.revision, json!("allow"), "late", None);
+        }
+    });
+    let mut model = Answer(json!({}));
+    let mut runtime =
+        crate::Runtime::open(home.path(), &mut model, &agt_mcp::DefaultMcpClientFactory).unwrap();
+    let run = runtime
+        .run(RunRequest::new("a", "TOOL"), &CancellationToken::new())
+        .unwrap();
+    human.join().unwrap();
+    assert!(
+        !call_sentinel.exists(),
+        "MCP server must not receive tools/call after harness timeout"
+    );
+    assert_ne!(run.state, RunState::Completed);
+    assert_eq!(
+        run.termination.as_ref().map(|t| t.code),
+        Some(crate::StopCode::HarnessTimeout),
+        "termination={:?}",
+        run.termination
+    );
+    let calls: Vec<_> = runtime
+        .runs()
+        .calls(&run.id, 0, 50)
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.kind == "mcp")
+        .collect();
+    assert_eq!(calls.len(), 1, "calls={calls:?}");
+    assert_eq!(calls[0].state, crate::CallState::Canceled);
+}
+#[cfg(unix)]
+#[test]
+fn harness_mcp_approval_deny_returns_failure_and_audits_failed() {
+    let (run, frame, calls) = review_mcp_run(Some("deny"));
+    assert_eq!(calls, vec![crate::CallState::Failed], "frame={frame}");
+    assert_eq!(run.tool_failures, 1);
+    assert_eq!(frame["result"]["success"], false, "frame={frame}");
+}

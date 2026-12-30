@@ -97,11 +97,6 @@ impl AgentConfig {
                 message: "choose exactly one of model or harness".into(),
             });
         }
-        if self.harness.is_some() && !self.mcps.is_empty() {
-            return Err(AgentError::InvalidConfig {
-                message: "external harnesses do not yet support AGT MCP mounts".into(),
-            });
-        }
         if let Some(harness) = &self.harness {
             validate_agent_name(harness.name().as_str())?;
         }

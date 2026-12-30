@@ -125,7 +125,7 @@ These need `resource_management`. The caller and `target` must both be members o
 
 | Supported | Not supported |
 | --- | --- |
-| Role prompt and skills | agt MCP resources |
+| Role prompt, skill index, and agt MCP resources (via AGT bridge) | Explicit delegate allowlists |
 | `resource_management`, `task_collaboration`, messaging, memory, tasks | `local_execution` |
 | Response policies `mentioned` and `manual` | Response policy `all` |
 | Streaming preview, `/stop`, `/new` | `/review`, `/diff`, importing or forking Codex threads |

@@ -1823,5 +1823,358 @@ fn mcp_alias(reference: &str, tool: &str) -> String {
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(reference, tool)).unwrap())
     );
-    format!("mcp_{}", &hash[..32])
+    let slug_part = |raw: &str| {
+        let mut out = String::new();
+        for ch in raw.chars() {
+            if ch.is_ascii_alphanumeric() {
+                out.push(ch.to_ascii_lowercase());
+            } else if !out.is_empty() && !out.ends_with('_') {
+                out.push('_');
+            }
+        }
+        while out.ends_with('_') {
+            out.pop();
+        }
+        out
+    };
+    let server = reference.split_once('/').map_or(reference, |(_, n)| n);
+    let s = slug_part(server);
+    let t = slug_part(tool);
+    let mut readable = match (s.is_empty(), t.is_empty()) {
+        (false, false) => format!("{s}_{t}"),
+        (false, true) => s,
+        (true, false) => t,
+        (true, true) => "tool".to_owned(),
+    };
+    let short = &hash[..8];
+    let budget = 64usize.saturating_sub("mcp_".len() + 1 + short.len());
+    if readable.len() > budget {
+        readable.truncate(budget);
+        while readable.ends_with('_') {
+            readable.pop();
+        }
+        if readable.is_empty() {
+            readable.push_str("tool");
+        }
+    }
+    format!("mcp_{readable}_{short}")
+}
+
+#[test]
+fn skill_falls_back_to_inline_body_when_tool_call_disabled() {
+    let home = home();
+    ModelStore::new(home.path())
+        .update(
+            "fast",
+            agt_model::ModelConfigUpdate {
+                tool_call: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let skill = agt_skill::SkillStore::new(home.path())
+        .create(agt_skill::SkillCreateOptions::new("alpha", "Test skill.").unwrap())
+        .unwrap();
+    std::fs::write(
+        &skill.path,
+        "---\nname: alpha\ndescription: Test skill.\n---\nunique-body-marker\n",
+    )
+    .unwrap();
+    AgentStore::new(home.path())
+        .add_skill("a", "alpha")
+        .unwrap();
+    let mut model = Script::new(vec![("default/a", text("done"))]);
+    let record = Runtime::open(home.path(), &mut model, &DefaultMcpClientFactory)
+        .unwrap()
+        .run(request(), &CancellationToken::new())
+        .unwrap();
+    assert_eq!(record.state, RunState::Completed);
+    let prompt = model.seen[0].1[0].to_string();
+    assert!(prompt.contains("unique-body-marker"), "{prompt}");
+    assert!(!prompt.contains("framework_skill_read"), "{prompt}");
+}
+#[test]
+fn failed_skill_refresh_keeps_previous_skill_snapshot() {
+    let home = home();
+    mount_resources(home.path(), "a");
+    let store = agt_skill::SkillStore::new(home.path());
+    for name in ["alpha", "beta"] {
+        let skill = store
+            .create(agt_skill::SkillCreateOptions::new(name, "Test skill.").unwrap())
+            .unwrap();
+        let tools = if name == "beta" {
+            "allowed-tools: Read\n"
+        } else {
+            ""
+        };
+        std::fs::write(
+            &skill.path,
+            format!(
+                "---\nname: {name}\ndescription: Test skill.\n{tools}---\n{name}-body-marker\n"
+            ),
+        )
+        .unwrap();
+    }
+    AgentStore::new(home.path())
+        .add_skill("a", "alpha")
+        .unwrap();
+    let mut model = Script::new(vec![
+        (
+            "default/a",
+            calls(vec![call(
+                "update",
+                "framework_resource_write",
+                json!({"kind":"agent","reference":"a","create":false,"data":{"skills":["beta"]}}),
+            )]),
+        ),
+        (
+            "default/a",
+            calls(vec![
+                call(
+                    "read-old",
+                    "framework_skill_read",
+                    json!({"reference":"alpha"}),
+                ),
+                call(
+                    "read-new",
+                    "framework_skill_read",
+                    json!({"reference":"beta"}),
+                ),
+            ]),
+        ),
+        ("default/a", text("done")),
+    ]);
+    let run = Runtime::open(home.path(), &mut model, &DefaultMcpClientFactory)
+        .unwrap()
+        .run(request(), &CancellationToken::new())
+        .unwrap();
+    assert_eq!(run.state, RunState::Completed);
+    let result = &model.seen[2].1;
+    let out = result
+        .iter()
+        .rev()
+        .take(4)
+        .map(|v| v["content"].to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        out.contains("retains its previous tools and Skills"),
+        "{out}"
+    );
+    assert!(
+        out.contains("alpha-body-marker") && !out.contains("beta-body-marker"),
+        "{out}"
+    );
+}
+#[test]
+fn failed_same_skill_refresh_keeps_previous_skill_body() {
+    let home = home();
+    mount_resources(home.path(), "a");
+    let store = agt_skill::SkillStore::new(home.path());
+    let skill = store
+        .create(agt_skill::SkillCreateOptions::new("alpha", "Test skill.").unwrap())
+        .unwrap();
+    std::fs::write(
+        &skill.path,
+        "---\nname: alpha\ndescription: Test skill.\n---\nalpha-v1-marker\n",
+    )
+    .unwrap();
+    AgentStore::new(home.path())
+        .add_skill("a", "alpha")
+        .unwrap();
+    let mut model = Script::new(vec![
+        (
+            "default/a",
+            calls(vec![call(
+                "update",
+                "framework_resource_write",
+                json!({
+                    "kind": "skill",
+                    "reference": "alpha",
+                    "create": false,
+                    "data": {
+                        "text": "---\nname: alpha\ndescription: Test skill.\nallowed-tools: Read\n---\nalpha-v2-marker\n"
+                    }
+                }),
+            )]),
+        ),
+        (
+            "default/a",
+            calls(vec![call(
+                "read-alpha",
+                "framework_skill_read",
+                json!({"reference": "alpha"}),
+            )]),
+        ),
+        ("default/a", text("done")),
+    ]);
+    let run = Runtime::open(home.path(), &mut model, &DefaultMcpClientFactory)
+        .unwrap()
+        .run(request(), &CancellationToken::new())
+        .unwrap();
+    assert_eq!(run.state, RunState::Completed);
+    let result = &model.seen[2].1;
+    let out = result
+        .iter()
+        .rev()
+        .take(3)
+        .map(|v| v["content"].to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        out.contains("retains its previous tools and Skills"),
+        "{out}"
+    );
+    assert!(
+        out.contains("alpha-v1-marker") && !out.contains("alpha-v2-marker"),
+        "{out}"
+    );
+}
+#[test]
+fn native_long_skill_reads_middle_via_pagination() {
+    let home = home();
+    let store = agt_skill::SkillStore::new(home.path());
+    let skill = store
+        .create(agt_skill::SkillCreateOptions::new("long", "Long skill.").unwrap())
+        .unwrap();
+    let dir = skill.path.parent().unwrap().join("references");
+    std::fs::create_dir_all(&dir).unwrap();
+    for i in 0..40 {
+        std::fs::write(dir.join(format!("guide-{i:02}.md")), format!("ref {i}\n")).unwrap();
+    }
+    // Use 4-byte Unicode characters and JSON-escaped newlines to stress byte-exact pagination.
+    let pad = "😀\n".repeat(1200);
+    std::fs::write(
+        &skill.path,
+        format!("---\nname: long\ndescription: Long skill.\n---\n{pad}MIDDLE-MARKER\n{pad}"),
+    )
+    .unwrap();
+    AgentStore::new(home.path()).add_skill("a", "long").unwrap();
+    ModelStore::new(home.path())
+        .update(
+            "fast",
+            agt_model::ModelConfigUpdate {
+                context_window: Some(8192),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    // Step through the real Native Runtime loop so `context::truncate_output` runs on every page.
+    let mut runtime_pages = Vec::new();
+    let mut offset = 0usize;
+    for _ in 0..20 {
+        let mut model = Script::new(vec![
+            (
+                "default/a",
+                calls(vec![call(
+                    "read",
+                    "framework_skill_read",
+                    json!({"reference": "long", "offset": offset}),
+                )]),
+            ),
+            ("default/a", text("done")),
+        ]);
+        let mut req = request();
+        req.request_key = format!("page-{offset}");
+        let run = Runtime::open(home.path(), &mut model, &DefaultMcpClientFactory)
+            .unwrap()
+            .run(req, &CancellationToken::new())
+            .unwrap();
+        assert_eq!(run.state, RunState::Completed);
+        let raw_tool_msg = model.seen[1]
+            .1
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "tool")
+            .unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            !raw_tool_msg.contains("Tool output truncated for context"),
+            "output hit generic truncation: {raw_tool_msg}"
+        );
+        let page: Value = serde_json::from_str(&raw_tool_msg).unwrap();
+        runtime_pages.push(page["content"].as_str().unwrap().to_owned());
+        if page["truncated"] == true {
+            offset = page["next_offset"].as_u64().unwrap() as usize;
+        } else {
+            break;
+        }
+    }
+    let collected = runtime_pages.concat();
+    assert!(runtime_pages.len() > 1, "expected multiple pages");
+    assert!(collected.contains("MIDDLE-MARKER"));
+}
+#[test]
+fn native_skill_pagination_makes_progress_with_long_cjk_description() {
+    let home = home();
+    let store = agt_skill::SkillStore::new(home.path());
+    let long_desc = "说明".repeat(450);
+    let skill = store
+        .create(agt_skill::SkillCreateOptions::new("verbose", &long_desc).unwrap())
+        .unwrap();
+    let pad = "😀\n".repeat(400);
+    std::fs::write(
+        &skill.path,
+        format!("---\nname: verbose\ndescription: {long_desc}\n---\n{pad}END-MARKER\n"),
+    )
+    .unwrap();
+    AgentStore::new(home.path())
+        .add_skill("a", "verbose")
+        .unwrap();
+    ModelStore::new(home.path())
+        .update(
+            "fast",
+            agt_model::ModelConfigUpdate {
+                context_window: Some(8192),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut offset = 0usize;
+    let mut collected = String::new();
+    for step in 0..20 {
+        let mut model = Script::new(vec![
+            (
+                "default/a",
+                calls(vec![call(
+                    "read",
+                    "framework_skill_read",
+                    json!({"reference": "verbose", "offset": offset}),
+                )]),
+            ),
+            ("default/a", text("done")),
+        ]);
+        let mut req = request();
+        req.request_key = format!("verbose-page-{step}-{offset}");
+        let run = Runtime::open(home.path(), &mut model, &DefaultMcpClientFactory)
+            .unwrap()
+            .run(req, &CancellationToken::new())
+            .unwrap();
+        assert_eq!(run.state, RunState::Completed);
+        let raw = model.seen[1]
+            .1
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "tool")
+            .unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            !raw.contains("Tool output truncated for context"),
+            "hit generic truncation: {raw}"
+        );
+        let page: Value = serde_json::from_str(&raw).unwrap();
+        collected.push_str(page["content"].as_str().unwrap());
+        if page["truncated"] == true {
+            let next = page["next_offset"].as_u64().unwrap() as usize;
+            assert!(next > offset, "pagination stalled at {offset}");
+            offset = next;
+        } else {
+            break;
+        }
+    }
+    assert!(collected.contains("END-MARKER"));
 }

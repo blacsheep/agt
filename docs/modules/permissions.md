@@ -47,7 +47,7 @@ agt permission decide <id> --expected-revision 1 --decision '"allow"' --reason '
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `permissions.mode` | `model_review` | `model_review`, `manual` or `auto_allow` for native tool calls |
+| `permissions.mode` | `model_review` | `model_review`, `manual` or `auto_allow` for native tool calls and mounted AGT MCP calls proxied into harness agents |
 | `permissions.reviewer_model` | `null` | A model resource reference. Without it, `model_review` sends every call to a person. |
 | `permissions.review_timeout_seconds` | `30` | Time limit for the reviewer, 1 to 120. On timeout the call goes to a person. |
 | `permissions.request_timeout_seconds` | `600` | How long a native call waits for any decision. On timeout the run is cancelled. |

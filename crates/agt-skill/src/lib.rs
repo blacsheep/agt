@@ -13,8 +13,8 @@ pub use diagnostic::{SkillDiagnostic, SkillDiagnosticCategory};
 pub use error::{ImportCleanupFailure, ImportCleanupReport, Result, SkillError};
 pub use name::validate_skill_name;
 pub use safe::{
-    SkillBatchResult, SkillDeleteResult, SkillDiagnosticSummary, SkillDocumentResult,
-    SkillImportResult, SkillScanResult, SkillSummary,
+    MAX_SKILL_LIST_FILES, SkillBatchResult, SkillDeleteResult, SkillDiagnosticSummary,
+    SkillDocumentResult, SkillImportResult, SkillScanResult, SkillSummary, render_skill_index,
 };
 pub use store::{
     MAX_IMPORT_ENTRIES, MAX_IMPORT_RELATIVE_DEPTH, MAX_IMPORT_SINGLE_FILE_BYTES,

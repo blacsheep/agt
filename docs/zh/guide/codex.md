@@ -50,7 +50,7 @@ agt agent create toolsmith --harness toolsmith --prompt toolsmith
 
 | 可用 | 不可用 |
 | --- | --- |
-| 角色 Prompt 和 Skill（作为指令发给 Codex） | agt 的 MCP 资源（请改在 Codex 中配置 MCP） |
+| 角色 Prompt、Skill 索引和 agt 的 MCP 资源（经 AGT 桥接；同时保留 Codex 原生 MCP） | 显式 delegate 允许名单 |
 | `resource_management` 和 `task_collaboration` 工具 | `local_execution`（Codex 有自己的 Shell） |
 | 消息、记忆和任务工具 | 响应策略 `all`（只支持 `mentioned` 和 `manual`） |
 | 流式预览、`/stop` 和 `/new` | |

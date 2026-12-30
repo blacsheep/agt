@@ -49,7 +49,7 @@ agt agent update reviewer --add-builtin-tool task_collaboration
 | `--harness <ref>` | | External harness engine (Codex, Claude Code, DeepSeek Harness) with this harness (or `--model`) |
 | `--prompt <ref>` | | Role prompt |
 | `--skill <ref>` | yes | Attach a skill |
-| `--mcp <ref>` | yes | Attach an MCP server (native only) |
+| `--mcp <ref>` | yes | Attach an MCP server (native directly, harness via AGT bridge) |
 | `--builtin-tool <capability>` | yes | Grant a capability |
 | `--description <text>` | | Shown in the console and to other agents |
 | `--category <c>` | | Category (default `default`) |

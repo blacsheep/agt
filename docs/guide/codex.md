@@ -50,7 +50,7 @@ In the Web form, set **Engine** (执行方式) to **External harness** (外部 H
 
 | Available | Not available |
 | --- | --- |
-| Role prompt and skills (sent to Codex as instructions) | agt MCP resources (configure MCP in Codex instead) |
+| Role prompt, skill index, and agt MCP resources (proxied via AGT bridge; native Codex MCP also supported) | Explicit delegate allowlists |
 | `resource_management` and `task_collaboration` tools | `local_execution` (Codex has its own shell) |
 | Messaging, memory and task tools | Response policy `all` (only `mentioned` and `manual`) |
 | Streaming preview, `/stop` and `/new` | |

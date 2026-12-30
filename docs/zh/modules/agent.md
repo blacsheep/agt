@@ -49,7 +49,7 @@ agt agent update reviewer --add-builtin-tool task_collaboration
 | `--harness <引用>` | | 使用该 Harness 的外部引擎（Codex、Claude Code、DeepSeek Harness）（或 `--model`） |
 | `--prompt <引用>` | | 角色 Prompt |
 | `--skill <引用>` | 是 | 挂载 Skill |
-| `--mcp <引用>` | 是 | 挂载 MCP 服务（仅 Native） |
+| `--mcp <引用>` | 是 | 挂载 MCP 服务（Native 直连，Harness 经 AGT 桥接） |
 | `--builtin-tool <能力>` | 是 | 授予能力 |
 | `--description <文本>` | | 在控制台中和对其他 Agent 显示 |
 | `--category <c>` | | 分类（默认 `default`） |

@@ -144,7 +144,7 @@ fn framework_schemas_compile_and_nested_validation_rejects_wrong_array_items() {
 }
 
 #[test]
-fn probe_requires_engine_support_and_harness_mounts_stay_rejected() {
+fn probe_requires_engine_support_and_harness_accepts_mcp_mounts() {
     let home = home();
     let s = configured(home.path());
     assert!(s.schemas().iter().all(|t| t["name"] != "mcp_probe"));
@@ -163,17 +163,15 @@ fn probe_requires_engine_support_and_harness_mounts_stay_rejected() {
         json!({"kind":"agent","reference":"external","create":true,"data":{"harness":"h"}}),
     )
     .unwrap();
-    assert!(
-        s.call(
-            "resource_write",
-            json!({"kind":"agent","reference":"external","create":false,"data":{"mcps":["one"]}})
-        )
-        .is_err()
-    );
+    s.call(
+        "resource_write",
+        json!({"kind":"agent","reference":"external","create":false,"data":{"mcps":["one"]}}),
+    )
+    .unwrap();
     assert_eq!(
         s.call("agent_mcp_list", json!({"agent":"external"}))
             .unwrap()["mcps"],
-        json!([])
+        json!([{"category":"default","name":"one"}])
     );
 }
 

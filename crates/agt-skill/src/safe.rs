@@ -1,12 +1,16 @@
 use std::fs;
+use std::path::{Component, Path};
 
-use agt_core::CategoryName;
+use agt_core::{CategoryName, ResourceRef};
 use serde::Serialize;
 
+use crate::config::SKILL_FILE;
 use crate::{
     SKILL_DOCUMENT_MAX_BYTES, SkillDiagnostic, SkillError, SkillStore, StoredSkill,
     StoredSkillMetadata,
 };
+
+pub const MAX_SKILL_LIST_FILES: usize = 200;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct SkillSummary {
@@ -192,6 +196,166 @@ impl SkillStore {
             path: path.display().to_string(),
         })
     }
+
+    /// List supporting files inside a mounted skill directory (excluding `SKILL.md`
+    /// and symlinks), returning sorted POSIX-relative paths capped at `MAX_SKILL_LIST_FILES`.
+    pub fn list_files_in(
+        &self,
+        category: &CategoryName,
+        package: &agt_core::PackageRef,
+    ) -> crate::Result<Vec<String>> {
+        let skill = self.read_metadata_in(category, package)?;
+        let mut files = Vec::new();
+        let mut stack = vec![skill.dir.clone()];
+        while let Some(dir) = stack.pop() {
+            let entries = match fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(source) => return Err(SkillError::io(&dir, source)),
+            };
+            for entry in entries {
+                let entry = entry.map_err(|source| SkillError::io(&dir, source))?;
+                let path = entry.path();
+                let meta =
+                    fs::symlink_metadata(&path).map_err(|source| SkillError::io(&path, source))?;
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
+                if meta.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if !meta.is_file() {
+                    continue;
+                }
+                if dir == skill.dir && entry.file_name() == SKILL_FILE {
+                    continue;
+                }
+                if let Ok(rel) = path.strip_prefix(&skill.dir) {
+                    let normalized = rel
+                        .components()
+                        .filter_map(|c| match c {
+                            Component::Normal(s) => s.to_str(),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    if !normalized.is_empty() {
+                        files.push(normalized);
+                    }
+                }
+            }
+        }
+        files.sort();
+        files.truncate(MAX_SKILL_LIST_FILES);
+        Ok(files)
+    }
+
+    /// Safely read one UTF-8 supporting file inside a mounted skill directory.
+    /// Rejects absolute paths, parent traversal, backslashes, symlinks, and files
+    /// larger than `SKILL_DOCUMENT_MAX_BYTES`.
+    pub fn read_file_in(
+        &self,
+        category: &CategoryName,
+        package: &agt_core::PackageRef,
+        relative_path: &str,
+    ) -> crate::Result<String> {
+        let skill = self.read_metadata_in(category, package)?;
+        if relative_path.is_empty() || relative_path.contains('\\') {
+            return Err(SkillError::InvalidConfig {
+                message: "skill file path must be a non-empty relative path using '/'".into(),
+            });
+        }
+        let rel = Path::new(relative_path);
+        let mut components = Vec::new();
+        for component in rel.components() {
+            match component {
+                Component::Normal(part) => components.push(part),
+                _ => {
+                    return Err(SkillError::InvalidConfig {
+                        message: "skill file path must stay inside the skill directory".into(),
+                    });
+                }
+            }
+        }
+        if components.is_empty() {
+            return Err(SkillError::InvalidConfig {
+                message: "skill file path must name a file".into(),
+            });
+        }
+        let mut current = skill.dir.clone();
+        for part in components {
+            current.push(part);
+            let meta = fs::symlink_metadata(&current)
+                .map_err(|source| SkillError::io(&current, source))?;
+            if meta.file_type().is_symlink() {
+                return Err(SkillError::UnsupportedFileType { path: current });
+            }
+        }
+        let meta =
+            fs::symlink_metadata(&current).map_err(|source| SkillError::io(&current, source))?;
+        if !meta.is_file() {
+            return Err(SkillError::InvalidConfig {
+                message: "skill file path must name a regular file".into(),
+            });
+        }
+        let canonical_dir = skill
+            .dir
+            .canonicalize()
+            .map_err(|source| SkillError::io(&skill.dir, source))?;
+        let canonical_target = current
+            .canonicalize()
+            .map_err(|source| SkillError::io(&current, source))?;
+        if !canonical_target.starts_with(&canonical_dir) {
+            return Err(SkillError::InvalidConfig {
+                message: "skill file path escapes the skill directory".into(),
+            });
+        }
+        let bytes = meta.len();
+        if bytes > SKILL_DOCUMENT_MAX_BYTES {
+            return Err(SkillError::LimitExceeded {
+                path: current,
+                message: format!("Skill file {bytes} bytes，超过 {SKILL_DOCUMENT_MAX_BYTES} bytes"),
+            });
+        }
+        fs::read_to_string(&current).map_err(|source| SkillError::io(&current, source))
+    }
+}
+
+/// Render the Level-1 progressive-disclosure index for an agent's mounted skills.
+/// Full `SKILL.md` bodies and supporting files are loaded on demand via
+/// `framework_skill_read` and `framework_skill_file`.
+pub fn render_skill_index(home: &Path, skills: &[ResourceRef]) -> crate::Result<String> {
+    if skills.is_empty() {
+        return Ok(String::new());
+    }
+    let store = SkillStore::new(home);
+    let mut out = String::from(
+        "## Mounted Skills\n\n\
+         Only skill names and descriptions are shown below. When a task matches a skill, \
+         call `framework_skill_read` with its reference to load the full instructions and list \
+         any supporting files, then use `framework_skill_file` to read specific files you need.\n",
+    );
+    for skill_ref in skills {
+        let meta = store.read_metadata_in(skill_ref.category(), skill_ref.package())?;
+        if meta.metadata.allowed_tools.is_some() {
+            return Err(SkillError::InvalidConfig {
+                message: "skill allowed-tools enforcement is not supported yet".into(),
+            });
+        }
+        let description = meta
+            .metadata
+            .description
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        out.push_str(&format!(
+            "\n- `{}/{}`: {}",
+            skill_ref.category(),
+            skill_ref.package(),
+            description
+        ));
+    }
+    Ok(out)
 }
 
 fn stored_category(category: Option<&CategoryName>) -> String {
@@ -285,6 +449,56 @@ mod tests {
         assert_eq!(result.diagnostics.len(), 1);
         assert_eq!(value, json!(result));
         assert!(!value.to_string().contains("private broken body"));
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn lists_and_reads_supporting_files_safely_and_renders_l1_index() {
+        let home = test_home("progressive");
+        let store = SkillStore::new(&home);
+        let stored = store
+            .create(SkillCreateOptions::new("deploy", "Deploy services safely.").unwrap())
+            .unwrap();
+        fs::write(
+            &stored.path,
+            "---\nname: deploy\ndescription: Deploy services safely.\n---\nsecret full body\n",
+        )
+        .unwrap();
+        fs::create_dir_all(stored.dir.join("references")).unwrap();
+        fs::write(stored.dir.join("references/checklist.md"), "check tests\n").unwrap();
+        fs::write(stored.dir.join("notes.txt"), "top note\n").unwrap();
+        fs::write(home.join("secret.txt"), "do not leak").unwrap();
+
+        let pkg = "deploy".parse().unwrap();
+        let cat = CategoryName::default();
+        let files = store.list_files_in(&cat, &pkg).unwrap();
+        assert_eq!(files, vec!["notes.txt", "references/checklist.md"]);
+        assert_eq!(
+            store
+                .read_file_in(&cat, &pkg, "references/checklist.md")
+                .unwrap(),
+            "check tests\n"
+        );
+        for bad in [
+            "",
+            "../secret.txt",
+            "../../secret.txt",
+            "/etc/passwd",
+            "a\\b",
+            ".",
+        ] {
+            assert!(
+                store.read_file_in(&cat, &pkg, bad).is_err(),
+                "expected error for {bad}"
+            );
+        }
+        let refs = vec![ResourceRef::persisted(pkg.clone())];
+        let index = render_skill_index(&home, &refs).unwrap();
+        assert!(index.contains("default/deploy"));
+        assert!(index.contains("Deploy services safely."));
+        assert!(index.contains("framework_skill_read"));
+        assert!(!index.contains("secret full body"));
+        assert_eq!(render_skill_index(&home, &[]).unwrap(), "");
         let _ = fs::remove_dir_all(home);
     }
 }

@@ -51,7 +51,7 @@ agt prompt read reviewer
 
 ## Skill
 
-Skill 是可复用的指令包（`SKILL.md`，front matter 中包含名称和描述）。执行开始时，所有挂载的 Skill 正文会加入 Agent 的系统提示词。
+Skill 是可复用的指令包（`SKILL.md`，front matter 中包含名称和描述）。支持工具调用的模型和 Harness Agent 在执行开始时只接收 Skill 索引，需要时再通过 `framework_skill_read` / `framework_skill_file` 按需读取正文与附属文件；`tool_call: false` 的模型自动回退为内联全文。
 
 ```bash
 agt skill create code-review --description 'Review source code'   # 创建骨架

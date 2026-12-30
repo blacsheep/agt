@@ -248,3 +248,68 @@ fn harness_mode_applies_to_waiting_and_future_requests_and_can_be_disabled() {
         .unwrap();
     assert!(store.apply_harness_mode(item).unwrap().decision.is_none());
 }
+
+#[test]
+fn mcp_approval_preserves_existing_harness_approval() {
+    let (home, store, scope) = fixture();
+    let mut policy = agt_config::RuntimeConfig::load(home.path()).unwrap();
+    policy.permissions.mode = agt_config::runtime::PermissionMode::AutoAllow;
+    policy.save(home.path()).unwrap();
+    let pending = store
+        .create(&scope, ApprovalSource::Harness, "codex:1", request(), 600)
+        .unwrap();
+    let mut perms = crate::permission::PermissionLoop::load(home.path()).unwrap();
+    assert!(
+        perms
+            .authorize(
+                crate::permission::Request {
+                    scope: &scope,
+                    call: "mcp-1",
+                    tool: "framework_mcp_demo",
+                    agent: "default/a",
+                    arguments: &json!({}),
+                    input: "test"
+                },
+                &agt_core::CancellationToken::new(),
+                &|| Ok(())
+            )
+            .unwrap()
+            .0
+    );
+    assert_eq!(store.poll(&pending.id).unwrap().delivery, Delivery::NotSent);
+}
+
+#[test]
+fn polling_mcp_approval_renews_sibling_harness_approval_lease() {
+    let (_home, store, scope) = fixture();
+    let sibling = store
+        .create(&scope, ApprovalSource::Harness, "codex:1", request(), 600)
+        .unwrap();
+    let mcp = store
+        .create(&scope, ApprovalSource::Native, "mcp-1", request(), 600)
+        .unwrap();
+    // Move the sibling lease inside the < 25s renewal window without expiring it yet.
+    let near_expiry = now() + 5_000;
+    store
+        .db
+        .execute(
+            "UPDATE approvals SET lease_until=?2 WHERE id=?1",
+            params![sibling.id, near_expiry],
+        )
+        .unwrap();
+    store.poll(&mcp.id).unwrap();
+    let refreshed: i64 = store
+        .db
+        .query_row(
+            "SELECT lease_until FROM approvals WHERE id=?1",
+            [&sibling.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        refreshed > now() + 25_000,
+        "expected sibling lease renewal, got {refreshed} vs now {}",
+        now()
+    );
+    assert_eq!(store.poll(&sibling.id).unwrap().delivery, Delivery::NotSent);
+}

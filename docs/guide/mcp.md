@@ -65,13 +65,13 @@ agt agent update researcher --add-mcp files
 agt agent update researcher --remove-mcp files
 ```
 
-Or tick it under MCP in the agent's **Edit role** (编辑角色) form. Agents connect to their MCP servers at the start of each run, so changes apply from the next run. When an agent with `resource_management` changes its own MCP servers, the change takes effect right after its current batch of tool calls.
+Or tick it under MCP in the agent's **Edit role** (编辑角色) form. Agents connect to their MCP servers at the start of each run, so changes apply from the next run. When a native agent with `resource_management` changes its own MCP servers, the change takes effect right after its current batch of tool calls; harness agents apply changes on new runs.
 
 Only attached servers are available to an agent. Registering a server in the home does not give anyone access to it.
 
 ## Let agents build their own tools
 
-An agent with `resource_management` can do all of the above with tools: register a server with `resource_write(kind="mcp")`, check it with `resource_test` and `mcp_probe`, and attach it with `resource_write(kind="agent", create=false, data={}, add={mcps:[...]})`. Combined with a coding agent on [Codex](./codex.md), [Claude Code](./claude-code.md) or [DeepSeek Harness](./deepseek-harness.md) that writes the server code, this is how a lead builds tools the team is missing. See [Build a team with a lead](./lead-team.md).
+A native agent with `resource_management` can do all of the above with tools: register a server with `resource_write(kind="mcp")`, check it with `resource_test` and `mcp_probe`, and attach it with `resource_write(kind="agent", create=false, data={}, add={mcps:[...]})` (harness agents do not expose `mcp_probe` by default; probe from the CLI instead). Combined with a coding agent on [Codex](./codex.md), [Claude Code](./claude-code.md) or [DeepSeek Harness](./deepseek-harness.md) that writes the server code, this is how a lead builds tools the team is missing. See [Build a team with a lead](./lead-team.md).
 
 If you ask an agent to write an MCP server, ask for:
 
@@ -87,4 +87,4 @@ Each call an agent makes is validated against the tool's input schema before any
 
 - stdio servers run on the host with the permissions of the user running agt. agt does not sandbox them. Attach only servers you trust.
 - A request already sent to a server cannot be recalled, even if you stop the discussion.
-- Harness agents (Codex, Claude Code, DeepSeek Harness) do not use agt's MCP resources; configure MCP servers in the harness itself.
+- Harness agents (Codex, Claude Code, DeepSeek Harness, OpenCode, Antigravity, Pi) can also mount agt's MCP resources (proxied through AGT's local bridge and checked by `permissions.mode`) alongside MCP servers configured in the harness itself.

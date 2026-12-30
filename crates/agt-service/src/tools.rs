@@ -6,12 +6,135 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+/// Verified in-memory snapshot of a mounted skill so failed refreshes never leak disk changes.
+#[derive(Clone, Debug)]
+struct SkillSnapshot {
+    reference: String,
+    name: String,
+    description: String,
+    content: String,
+    files: Vec<String>,
+    /// `Ok(text)` for UTF-8 files within limits, `Err(reason)` for unsupported/binary/oversized files.
+    file_contents: std::collections::BTreeMap<String, std::result::Result<String, String>>,
+}
+
+fn snapshot_skills(
+    home: &Path,
+    skills: &[agt_core::ResourceRef],
+) -> Result<std::collections::BTreeMap<String, SkillSnapshot>> {
+    let store = agt_skill::SkillStore::new(home);
+    let mut snapshots = std::collections::BTreeMap::new();
+    for skill_ref in skills {
+        let category = skill_ref.category();
+        let package = skill_ref.package();
+        let meta = store.read_metadata_in(category, package)?;
+        if meta.metadata.allowed_tools.is_some() {
+            bail!("skill allowed-tools enforcement is not supported yet");
+        }
+        let doc = store.read_document_summary_in(category, package)?;
+        let files = store.list_files_in(category, package)?;
+        let mut file_contents = std::collections::BTreeMap::new();
+        for file in &files {
+            match store.read_file_in(category, package, file) {
+                Ok(text) => {
+                    file_contents.insert(file.clone(), Ok(text));
+                }
+                Err(
+                    err @ (agt_skill::SkillError::LimitExceeded { .. }
+                    | agt_skill::SkillError::UnsupportedFileType { .. }),
+                ) => {
+                    file_contents.insert(file.clone(), Err(err.to_string()));
+                }
+                Err(agt_skill::SkillError::Io { ref source, .. })
+                    if source.kind() == std::io::ErrorKind::InvalidData =>
+                {
+                    file_contents.insert(
+                        file.clone(),
+                        Err("Supporting file is not valid UTF-8.".to_owned()),
+                    );
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+        let key = format!("{category}/{package}");
+        snapshots.insert(
+            key.clone(),
+            SkillSnapshot {
+                reference: key,
+                name: doc.skill.name,
+                description: doc.skill.description,
+                content: doc.content,
+                files,
+                file_contents,
+            },
+        );
+    }
+    Ok(snapshots)
+}
+
+fn paginate_json_bytes(
+    text: &str,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    max_bytes: Option<usize>,
+    mut render: impl FnMut(&str, usize, usize, Option<usize>, bool) -> Value,
+) -> Result<Value> {
+    if limit == Some(0) {
+        return Err(ToolError::new("invalid_arguments", "limit must be at least 1.").into());
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let total_chars = chars.len();
+    let start = offset.unwrap_or(0).min(total_chars);
+    let max_chars = limit
+        .map(|l| l.min(total_chars.saturating_sub(start)))
+        .unwrap_or(total_chars.saturating_sub(start));
+    let mut build = |take: usize| -> Value {
+        let end = start + take;
+        let slice: String = chars[start..end].iter().collect();
+        let truncated = end < total_chars;
+        let next_offset = truncated.then_some(end);
+        render(&slice, start, total_chars, next_offset, truncated)
+    };
+    let Some(budget) = max_bytes else {
+        return Ok(build(max_chars));
+    };
+    let full = build(max_chars);
+    if serde_json::to_string(&full)?.len() <= budget {
+        return Ok(full);
+    }
+    // Binary search the largest UTF-8 character slice whose serialized JSON fits inside `budget`.
+    let mut lo = 1usize;
+    let mut hi = max_chars;
+    let mut best = None;
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        let candidate = build(mid);
+        if serde_json::to_string(&candidate)?.len() <= budget {
+            best = Some(candidate);
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    best.ok_or_else(|| {
+        ToolError::new(
+            "budget_exceeded",
+            "Tool output budget is too small to return a paginated skill chunk.",
+        )
+        .into()
+    })
+}
+
 /// Application operations shared by CLI, stdio MCP and hosted agent tools.
 pub struct ToolService {
     home: PathBuf,
     messaging: Messaging,
     resource_management: bool,
     mcp_probe_enabled: bool,
+    /// Frozen snapshot of the skills mounted on the running Agent (`None` outside hosted runs).
+    mounted_skills: Option<Vec<agt_core::ResourceRef>>,
+    skill_snapshots: std::collections::BTreeMap<String, SkillSnapshot>,
+    skill_page_bytes: Option<usize>,
     harness: Option<Box<dyn crate::HarnessControl>>,
     execution: Option<Box<dyn crate::ExecutionControl>>,
     work: Option<Box<dyn crate::WorkControl>>,
@@ -23,6 +146,9 @@ impl ToolService {
             mcp_probe_enabled: actor.role == Role::Manager,
             messaging: Messaging::open(home, actor)?,
             resource_management: false,
+            mounted_skills: None,
+            skill_snapshots: std::collections::BTreeMap::new(),
+            skill_page_bytes: None,
             harness: None,
             execution: None,
             work: None,
@@ -68,6 +194,28 @@ impl ToolService {
         let mut result = schemas(self.messaging.actor.role, self.resource_management);
         if agt_config::RuntimeConfig::load(&self.home).is_ok_and(|c| c.memory.enabled) {
             result.extend(crate::memory::schemas());
+        }
+        if self.mounted_skills.is_some()
+            && (self.resource_management
+                || self.mounted_skills.as_ref().is_some_and(|s| !s.is_empty()))
+        {
+            let string = json!({"type":"string"});
+            let offset = json!({"type":"integer","minimum":0,"description":"Optional UTF-8 character offset (default 0) for paginated reads."});
+            let limit = json!({"type":"integer","minimum":1,"description":"Optional maximum UTF-8 characters to return per call."});
+            result.extend([
+                schema(
+                    "skill_read",
+                    "Load the SKILL.md instructions and list supporting files for a skill mounted on this Agent. Use progressive disclosure: call only when the current task matches the skill description. Supports optional offset/limit character pagination when truncated is true.",
+                    json!({"reference": string, "offset": offset, "limit": limit}),
+                    &["reference"],
+                ),
+                schema(
+                    "skill_file",
+                    "Read a UTF-8 supporting file (e.g. references/guide.md or scripts/check.sh) inside a skill mounted on this Agent. Path must be relative using '/' and stay inside the skill directory. Supports optional offset/limit character pagination when truncated is true.",
+                    json!({"reference": string, "path": string, "offset": offset, "limit": limit}),
+                    &["reference", "path"],
+                ),
+            ]);
         }
         if self.execution.is_some() {
             result.push(schema("local_exec", "Run a Bash command on the AGT host with the service account permissions. Requires local_execution capability and workspace execution.enabled. Working directory is not a sandbox. Foreground only: returns exit status and bounded combined output; timeout/cancel kills the process group, but file/external effects are not rolled back. Do not launch detached services. Prefer commands that complete one bounded operation. Never print credentials. Nonzero exit is returned for you to inspect. Do not repeat mutations blindly after interruption.", json!({"command":{"type":"string"},"directory":{"type":"string","description":"Optional. Defaults to the Agent working directory; relative paths resolve against it."}}), &["command"]));
@@ -136,6 +284,68 @@ impl ToolService {
     pub fn with_resource_management(mut self, enabled: bool) -> Self {
         self.resource_management = enabled;
         self
+    }
+    /// Cap serialized `skill_read` / `skill_file` JSON response size in UTF-8 bytes so engines
+    /// with output truncation return clean paginated JSON instead of dropping middle instructions.
+    pub fn with_skill_page_bytes(mut self, bytes: usize) -> Self {
+        self.skill_page_bytes = Some(bytes.max(128));
+        self
+    }
+    /// Scope `skill_read` and `skill_file` to a frozen, validated snapshot of mounted skills.
+    pub fn with_mounted_skills(mut self, skills: Vec<agt_core::ResourceRef>) -> Result<Self> {
+        let snapshots = snapshot_skills(&self.home, &skills)?;
+        self.skill_snapshots = snapshots;
+        self.mounted_skills = Some(skills);
+        Ok(self)
+    }
+    /// Atomically replace the mounted-skills snapshot; leaves the previous snapshot intact on error.
+    pub fn load_mounted_skills(&mut self, skills: Vec<agt_core::ResourceRef>) -> Result<()> {
+        let snapshots = snapshot_skills(&self.home, &skills)?;
+        self.skill_snapshots = snapshots;
+        self.mounted_skills = Some(skills);
+        Ok(())
+    }
+    /// Deterministic SHA-256 digest of the frozen skill snapshots (contents and file listings).
+    pub fn skill_snapshot_digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        for (key, snap) in &self.skill_snapshots {
+            let entry = serde_json::to_vec(&(
+                key,
+                &snap.name,
+                &snap.description,
+                &snap.content,
+                &snap.files,
+                &snap.file_contents,
+            ))
+            .expect("serializable skill snapshot");
+            hasher.update((entry.len() as u64).to_be_bytes());
+            hasher.update(&entry);
+        }
+        format!("{:x}", hasher.finalize())
+    }
+    fn resolve_mounted_skill(&self, raw: &str) -> Result<&SkillSnapshot> {
+        let (category, name) = crate::resources::resource_ref("skill", raw)?;
+        let package: agt_core::PackageRef = name.parse()?;
+        if !self
+            .mounted_skills
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|s| s.category() == &category && s.package() == &package)
+        {
+            return Err(
+                ToolError::new("permission_denied", "Skill is not mounted on this Agent.").into(),
+            );
+        }
+        let key = format!("{category}/{package}");
+        self.skill_snapshots.get(&key).ok_or_else(|| {
+            ToolError::new(
+                "skill_unavailable",
+                "Mounted skill snapshot is unavailable.",
+            )
+            .into()
+        })
     }
     fn require_resource_management(&self) -> Result<()> {
         if self.resource_management {
@@ -245,6 +455,112 @@ impl ToolService {
             "resource_read" => {
                 let d: Reference = serde_json::from_value(args)?;
                 resources.read(&d.kind, &d.reference)?
+            }
+            "skill_read" => {
+                let d: SkillRead = serde_json::from_value(args)?;
+                let snap = self.resolve_mounted_skill(&d.reference)?;
+                let mut include_files = d.offset.unwrap_or(0) == 0;
+                let mut include_description = true;
+                if let Some(budget) = self.skill_page_bytes {
+                    let first_char: String = snap
+                        .content
+                        .chars()
+                        .skip(d.offset.unwrap_or(0))
+                        .take(1)
+                        .collect();
+                    let make_probe = |with_files: bool, with_desc: bool| {
+                        let mut v = json!({
+                            "reference": snap.reference,
+                            "name": snap.name,
+                            "content": first_char,
+                            "offset": d.offset.unwrap_or(0),
+                            "total_chars": snap.content.chars().count(),
+                            "truncated": true,
+                            "next_offset": d.offset.unwrap_or(0) + first_char.chars().count(),
+                        });
+                        if with_desc {
+                            v["description"] = json!(snap.description);
+                        }
+                        if with_files {
+                            v["files"] = json!(snap.files);
+                        } else if d.offset.unwrap_or(0) == 0 && !snap.files.is_empty() {
+                            v["files_omitted"] = json!(true);
+                        }
+                        v
+                    };
+                    if include_files
+                        && serde_json::to_string(&make_probe(true, true))?.len() > budget
+                    {
+                        include_files = false;
+                    }
+                    if serde_json::to_string(&make_probe(include_files, true))?.len() > budget {
+                        include_description = false;
+                    }
+                }
+                paginate_json_bytes(
+                    &snap.content,
+                    d.offset,
+                    d.limit,
+                    self.skill_page_bytes,
+                    |content, offset, total_chars, next_offset, truncated| {
+                        let mut value = json!({
+                            "reference": snap.reference,
+                            "name": snap.name,
+                            "content": content,
+                            "offset": offset,
+                            "total_chars": total_chars,
+                            "truncated": truncated,
+                            "next_offset": next_offset,
+                        });
+                        if include_description {
+                            value["description"] = json!(snap.description);
+                        }
+                        if include_files {
+                            value["files"] = json!(snap.files);
+                        } else if offset == 0 && !snap.files.is_empty() {
+                            value["files_omitted"] = json!(true);
+                        }
+                        value
+                    },
+                )?
+            }
+            "skill_file" => {
+                let d: SkillFile = serde_json::from_value(args)?;
+                let snap = self.resolve_mounted_skill(&d.reference)?;
+                let raw = match snap.file_contents.get(&d.path) {
+                    Some(Ok(text)) => text,
+                    Some(Err(_)) => {
+                        return Err(ToolError::new(
+                            "unsupported_file",
+                            "Supporting file is not valid UTF-8 or exceeds size limit.",
+                        )
+                        .into());
+                    }
+                    None => {
+                        return Err(ToolError::new(
+                            "not_found",
+                            "Supporting file not found in mounted skill snapshot.",
+                        )
+                        .into());
+                    }
+                };
+                paginate_json_bytes(
+                    raw,
+                    d.offset,
+                    d.limit,
+                    self.skill_page_bytes,
+                    |content, offset, total_chars, next_offset, truncated| {
+                        json!({
+                            "reference": snap.reference,
+                            "path": d.path,
+                            "content": content,
+                            "offset": offset,
+                            "total_chars": total_chars,
+                            "truncated": truncated,
+                            "next_offset": next_offset,
+                        })
+                    },
+                )?
             }
             "resource_write" => {
                 self.require_resource_management()?;
@@ -717,7 +1033,7 @@ fn schemas(role: Role, resource_management: bool) -> Vec<Value> {
             schema("provider_models", "Fetch model IDs using stored Provider credentials. Calls /models; does not run inference.", json!({"reference":string}), &["reference"]),
             schema("resource_test", "Validate Provider or MCP configuration only. Does not contact servers or execute MCP commands.", json!({"kind":{"enum":["provider","mcp"]},"reference":string}), &["kind","reference"]),
             schema("mcp_probe", "Explicitly start/connect a registered MCP exactly as Runs do (stdio servers start in their configured cwd), initialize, list tools and validate their input schemas. Closes the connection; does not call tools. Unlike resource_test this executes configured server commands or contacts its URL. Does not prove business behavior; run contract tests separately.", json!({"reference":string}), &["reference"]),
-            schema("agent_mcp_list", "List configured MCP mounts on an Agent. Mounts load on new Runs; Native self updates may refresh after the tool batch. There is no separate binding or discussion MCP switch: every MCP call still goes through the workspace permission policy. Codex Agents cannot use AGT MCP mounts.", json!({"agent":string}), &["agent"]),
+            schema("agent_mcp_list", "List configured MCP mounts on an Agent. Mounts load on new Runs; Native self updates may refresh after the tool batch. There is no separate binding or discussion MCP switch: every MCP call still goes through the workspace permission policy. Mounted MCP servers are proxied through AGT for both Native and external Harness Agents.", json!({"agent":string}), &["agent"]),
             schema("resource_category_list", "List categories in a resource domain.", json!({"kind":kind}), &["kind"]),
             schema("resource_category_create", "Create a category in a resource domain.", json!({"kind":kind,"category":string}), &["kind","category"]),
             schema("resource_category_delete", "Delete an empty non-default category. Nonempty and default categories are protected.", json!({"kind":kind,"category":string}), &["kind","category"]),
@@ -773,6 +1089,25 @@ struct Reference {
 #[serde(deny_unknown_fields)]
 struct ProviderReference {
     reference: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillRead {
+    reference: String,
+    #[serde(default)]
+    offset: Option<usize>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillFile {
+    reference: String,
+    path: String,
+    #[serde(default)]
+    offset: Option<usize>,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1217,9 +1552,10 @@ mod tests {
             .collect();
         let mut unique: BTreeSet<_> = names.iter().copied().collect();
         assert_eq!(unique.len(), names.len(), "duplicate schema names");
-        // Memory tools depend on workspace configuration.
+        // Memory and skill progressive-disclosure tools depend on configuration/mounts.
         let memory = crate::memory::schemas();
         unique.extend(memory.iter().map(|s| s["name"].as_str().unwrap()));
+        unique.extend(["skill_read", "skill_file"]);
         let catalog: BTreeSet<_> = crate::catalog::TOOLS.iter().map(|t| t.name).collect();
         assert_eq!(catalog.len(), crate::catalog::TOOLS.len());
         assert_eq!(unique, catalog);
@@ -1254,5 +1590,110 @@ mod tests {
                 .unwrap()
                 .contains("Trusted human CLI calls")
         }));
+    }
+
+    #[test]
+    fn skill_tools_are_scoped_to_mounted_skills() {
+        let home = tempfile::tempdir().unwrap();
+        let skills = agt_skill::SkillStore::new(home.path());
+        let alpha = skills
+            .create(agt_skill::SkillCreateOptions::new("alpha", "Alpha skill.").unwrap())
+            .unwrap();
+        std::fs::write(
+            &alpha.path,
+            "---\nname: alpha\ndescription: Alpha skill.\n---\nalpha body\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(alpha.dir.join("references")).unwrap();
+        std::fs::write(alpha.dir.join("references/info.md"), "alpha ref\n").unwrap();
+        let _beta = skills
+            .create(agt_skill::SkillCreateOptions::new("beta", "Beta skill.").unwrap())
+            .unwrap();
+
+        let harness = agt_harness::HarnessConfig {
+            engine: "codex".into(),
+            executable: std::env::current_exe().unwrap(),
+            args: Vec::new(),
+            auth_method: None,
+            inherit_mcp_servers: true,
+            working_directory: home.path().to_path_buf(),
+            workspace: agt_harness::WorkspaceMode::Shared,
+            worktree_setup: None,
+            sandbox: agt_harness::Sandbox::ReadOnly,
+            model: None,
+            reasoning_effort: None,
+            description: String::new(),
+            timeout_seconds: 60,
+        };
+        agt_prompt::PromptStore::new(home.path())
+            .create("default", "worker prompt")
+            .unwrap();
+        agt_harness::HarnessStore::new(home.path())
+            .write_in(
+                &agt_core::CategoryName::default(),
+                "worker-h",
+                &harness,
+                true,
+            )
+            .unwrap();
+        let mut agent = agt_agent::AgentConfig::external(
+            "worker",
+            agt_core::QualifiedRef::in_default(agt_core::HarnessId::new("worker-h")),
+        )
+        .unwrap();
+        agent
+            .skills
+            .push(agt_core::ResourceRef::persisted("alpha".parse().unwrap()));
+        agt_agent::AgentStore::new(home.path())
+            .create_in(&agt_core::CategoryName::default(), &agent)
+            .unwrap();
+
+        let im = agt_im::ImStore::open(home.path().join("im/im.db")).unwrap();
+        im.create_principal(PrincipalInput {
+            id: PrincipalId::new("worker"),
+            kind: PrincipalKind::Agent,
+            display_name: "Worker".into(),
+            metadata: json!({}),
+        })
+        .unwrap();
+        let actor = Actor {
+            principal: PrincipalId::new("worker"),
+            role: Role::Participant,
+            automated_depth: None,
+        };
+        let without = ToolService::open(home.path(), actor.clone()).unwrap();
+        assert!(without.schemas().iter().all(|s| s["name"] != "skill_read"));
+
+        let service = ToolService::open(home.path(), actor)
+            .unwrap()
+            .with_mounted_skills(agent.skills.clone())
+            .unwrap();
+        let read = service
+            .call("skill_read", json!({"reference": "alpha"}))
+            .unwrap();
+        assert_eq!(read["reference"], "default/alpha");
+        assert!(read["content"].as_str().unwrap().contains("alpha body"));
+        assert_eq!(read["files"], json!(["references/info.md"]));
+
+        let file = service
+            .call(
+                "skill_file",
+                json!({"reference": "default/alpha", "path": "references/info.md"}),
+            )
+            .unwrap();
+        assert_eq!(file["content"], "alpha ref\n");
+
+        let denied = service
+            .call("skill_read", json!({"reference": "default/beta"}))
+            .unwrap_err();
+        assert_eq!(denied.code, "permission_denied");
+        assert!(
+            service
+                .call(
+                    "skill_file",
+                    json!({"reference": "default/alpha", "path": "../beta/SKILL.md"}),
+                )
+                .is_err()
+        );
     }
 }

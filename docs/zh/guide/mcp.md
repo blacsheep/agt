@@ -65,13 +65,13 @@ agt agent update researcher --add-mcp files
 agt agent update researcher --remove-mcp files
 ```
 
-也可以在 Agent 的**编辑角色**表单的 MCP 部分勾选。Agent 在每次执行开始时连接其 MCP 服务，所以修改从下一次执行开始生效。拥有 `resource_management` 的 Agent 修改自己的 MCP 服务时，改动在当前这批工具调用结束后立即生效。
+也可以在 Agent 的**编辑角色**表单的 MCP 部分勾选。Agent 在每次执行开始时连接其 MCP 服务，所以修改从下一次执行开始生效。拥有 `resource_management` 的 Native Agent 修改自己的 MCP 服务时，改动在当前这批工具调用结束后立即生效；Harness Agent 的改动在新执行中生效。
 
 Agent 只能使用挂载给它的服务。在 home 中注册服务并不会让任何人获得使用权。
 
 ## 让 Agent 自己造工具
 
-拥有 `resource_management` 的 Agent 可以通过工具完成上述所有操作：用 `resource_write(kind="mcp")` 注册服务，用 `resource_test` 和 `mcp_probe` 检查，再用 `resource_write(kind="agent", create=false, data={}, add={mcps:[...]})` 挂载。配合一个编写服务代码、跑在 [Codex](./codex.md)、[Claude Code](./claude-code.md) 或 [DeepSeek Harness](./deepseek-harness.md) 上的编程 Agent，lead 就能造出团队缺少的工具。见[让 lead 组建团队](./lead-team.md)。
+拥有 `resource_management` 的 Native Agent 可以通过工具完成上述所有操作：用 `resource_write(kind="mcp")` 注册服务，用 `resource_test` 和 `mcp_probe` 检查，再用 `resource_write(kind="agent", create=false, data={}, add={mcps:[...]})` 挂载（Harness Agent 默认不暴露 `mcp_probe`，请改用 CLI 检查）。配合一个编写服务代码、跑在 [Codex](./codex.md)、[Claude Code](./claude-code.md) 或 [DeepSeek Harness](./deepseek-harness.md) 上的编程 Agent，lead 就能造出团队缺少的工具。见[让 lead 组建团队](./lead-team.md)。
 
 让 Agent 编写 MCP 服务时，建议要求：
 
@@ -87,4 +87,4 @@ Agent 的每次调用在执行任何操作前，都会先按工具的输入 sche
 
 - stdio 服务在宿主机上以运行 agt 的用户权限运行，agt 不对其做沙箱隔离。只挂载你信任的服务。
 - 已经发给服务的请求无法撤回，即使你停止了讨论。
-- Harness Agent（Codex、Claude Code、DeepSeek Harness）不使用 agt 的 MCP 资源；请在 Harness 自己的配置中设置 MCP 服务。
+- Harness Agent（Codex、Claude Code、DeepSeek Harness、OpenCode、Antigravity、Pi）也可以挂载 agt 的 MCP 资源（经 AGT 本地桥接暴露并受 `permissions.mode` 审批约束），同时保留 Harness 自身配置的 MCP 服务。

@@ -41,13 +41,17 @@ impl<'run, 'host> NativeRun<'run, 'host> {
             return Err(RuntimeError::Tool("more than 128 tools attached".into()));
         }
         tools.compile_schemas()?;
-        // The discovered schemas are also part of the execution snapshot.
+        // The discovered schemas and frozen skill contents are also part of the execution snapshot.
+        let skill_digest = framework
+            .as_ref()
+            .map(|f| f.service.skill_snapshot_digest());
         record.config_fingerprint = Some(refresh::execution_fingerprint(
             agent,
             agents,
             record.parent_run_id.is_none(),
             &permissions,
             &tools.schemas,
+            skill_digest.as_deref(),
         )?);
         runtime.store.save(record)?;
         let transcript = match restore_checkpoint(runtime, record)? {
@@ -107,13 +111,17 @@ fn framework_service(
             .map_err(|e| RuntimeError::Invalid(e.to_string()))?
             .execution
             .enabled;
+    let has_skills = !agent
+        .definition
+        .as_ref()
+        .is_none_or(|d| d.skills.is_empty());
     let actor = if let Some(trigger) = &record.request.trigger {
         agt_service::Actor {
             principal: trigger.principal.clone(),
             role: agt_service::Role::Participant,
             automated_depth: Some(trigger.depth),
         }
-    } else if resource_management || local_execution {
+    } else if resource_management || local_execution || has_skills {
         let im = ImStore::open(database_path(&runtime.home, "im", "im.db")?).map_err(|e| {
             RuntimeError::Im(crate::Reason::because("cannot open message store", e))
         })?;
@@ -152,11 +160,25 @@ fn framework_service(
                 .with_resumable_wait(),
         ));
     }
+    let output_tokens = (crate::context::input_budget(agent) / 16).max(128);
+    // Match `context::truncate_output` exactly (UTF-8 bytes / 4 token estimate).
+    let skill_page_bytes = output_tokens * 4;
     Ok(Some(
         service
             .with_discussion(runtime.discussion.clone())
             .with_run(Some(record.id.clone()))
             .with_resource_management(resource_management)
+            .with_skill_page_bytes(skill_page_bytes)
+            .with_mounted_skills(
+                agent
+                    .definition
+                    .as_ref()
+                    .map(|d| d.skills.clone())
+                    .unwrap_or_default(),
+            )
+            .map_err(|e| {
+                RuntimeError::Configuration(crate::Reason::because("skill snapshot failed", e))
+            })?
             .with_mcp_probe(true),
     ))
 }
