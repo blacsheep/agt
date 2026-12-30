@@ -1639,4 +1639,8 @@ AgtI18n.add('en', {
   "升序": "ascending",
   "降序": "descending",
   "已按 {0} {1}排序，共 {2} 行": "Sorted by {0}, {1}, {2} rows",
+  "{0} 条审批": "{0, plural, one {# approval} other {# approvals}}",
+  "调用参数": "Arguments",
+  "截止 {0}": "Expires {0}",
+  "模型审核": "Model review",
 });

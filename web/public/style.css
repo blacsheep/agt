@@ -2322,6 +2322,9 @@ dialog::backdrop {
 :root {
   color-scheme: light dark;
   --target-size: 24px;
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --spring-snappy: ease-out;
+  --spring-snappy: linear(0, 0.35 12%, 0.78 28%, 1.03 48%, 0.99 72%, 1);
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
   --canvas: #f6f6f7;
@@ -4420,6 +4423,7 @@ main {
   color: var(--text-2);
   font-size: 13px;
   font-weight: 500;
+  transition: background-color 180ms ease-out, color 180ms ease-out, box-shadow 180ms ease-out, transform 240ms var(--spring-snappy);
 }
 .tabs button small {
   color: var(--text-3);
@@ -6975,6 +6979,227 @@ th[aria-sort="descending"] .usage-sort-icon::after {
 .identity-button:hover {
   transform: translateY(-1px);
   box-shadow: var(--shadow-sm);
+}
+
+/* ======== HITL Approval cards & compact mode drawer (affectUI-inspired) ======== */
+.permission-mode-fold {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.permission-mode-fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  list-style: none;
+  transition: background-color 140ms ease-out;
+}
+.permission-mode-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.permission-mode-fold > summary:hover {
+  background: var(--hover);
+}
+.permission-mode-summary {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+}
+.permission-mode-fold .permission-mode-form {
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--border);
+}
+.approval-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.approval-count {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.approval-list {
+  display: grid;
+  gap: 8px;
+}
+.approval-card {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  text-align: left;
+  transition: border-color 160ms ease-out, box-shadow 160ms ease-out, transform 180ms var(--ease-out-quart);
+}
+.approval-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+.approval-card.is-pending {
+  border-color: color-mix(in srgb, var(--warning) 42%, var(--border));
+}
+.approval-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.approval-source {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+.approval-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+}
+.approval-badge::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.approval-badge.is-ok { background: var(--success-soft); color: var(--success); }
+.approval-badge.is-warn { background: var(--warning-soft); color: var(--warning); }
+.approval-badge.is-err { background: var(--danger-soft); color: var(--danger); }
+.approval-badge.is-muted { background: var(--hover); color: var(--text-2); }
+.approval-card-title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.approval-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.approval-card-origin {
+  color: var(--text-3);
+  font-size: 11px;
+}
+.approval-detail-card {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.approval-detail-head {
+  display: grid;
+  gap: 8px;
+}
+.approval-detail-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+.approval-detail-reason {
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.approval-code-block {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.approval-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.approval-code-block .ix-body {
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  max-height: 220px;
+  overflow: auto;
+}
+.approval-policy-note {
+  margin: 0;
+}
+.approval-detail-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.approval-detail-foot code {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.approval-decision-form {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.approval-decision-form label {
+  display: grid;
+  gap: 5px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+.approval-decision-form select,
+.approval-decision-form textarea {
+  width: 100%;
+  min-width: 0;
 }
 @media (max-width: 640px) {
   .usage-toolbar {
