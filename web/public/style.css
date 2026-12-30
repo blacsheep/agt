@@ -131,7 +131,7 @@ summary:focus-visible {
   border-radius: 4px;
 }
 button:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: scale(0.98);
 }
 #page-agents, #page-resources, #page-usage {
   max-width: 1360px;
@@ -1070,7 +1070,7 @@ button:disabled {
 }
 .setting-row {
   display: grid;
-  grid-template-columns: minmax(0,1fr) 190px;
+  grid-template-columns: minmax(0, 1fr) 260px;
   gap: 32px;
   align-items: start;
   padding: 20px 24px;
@@ -1091,6 +1091,12 @@ button:disabled {
 .setting-control {
   display: grid;
   gap: 10px;
+  min-width: 0;
+}
+.setting-control select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 .setting-control input[type=number] {
   width: 100%;
@@ -1399,7 +1405,7 @@ button:disabled {
 .ix-filter-drawer {
   grid-column: 1/-1;
   border-bottom: 1px solid var(--line);
-  background: var(--s-ffffff, #fff);
+  background: var(--surface);
 }
 .ix-filter-drawer>summary {
   padding: 15px 22px;
@@ -1571,14 +1577,21 @@ button:disabled {
   top: 15px;
   right: 15px;
   display: flex;
+  align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  font-size: 10px;
-  color: var(--i-607187, #607187);
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-glass);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: 11px;
+  color: var(--text-2);
   pointer-events: none;
 }
 .ix-key-live {
-  color: var(--i-11705a, #11705a);
+  color: var(--success);
 }
 .ix-zoom {
   position: absolute;
@@ -2309,6 +2322,8 @@ dialog::backdrop {
 :root {
   color-scheme: light dark;
   --target-size: 24px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
   --canvas: #f6f6f7;
   --surface: #ffffff;
   --surface-2: #f4f4f5;
@@ -3449,9 +3464,10 @@ main {
 .chat-head > #chat-head {
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex: 1 1 160px;
+  gap: 10px;
+  flex: 1 1 0;
   min-width: 0;
+  overflow: hidden;
 }
 .chat-title {
   min-width: 0;
@@ -3496,14 +3512,17 @@ main {
 .chat-actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
   gap: 6px;
   margin-left: auto;
 }
 .chat-actions .quiet, .chat-actions .secondary, .chat-actions .stop-button {
+  flex: 0 0 auto;
   min-height: 30px;
-  padding: 4px 12px;
-  font-size: 13px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 .chat-actions #execute:disabled, .chat-actions #end-reply:disabled, .chat-actions.hidden {
   display: none !important;
@@ -5010,7 +5029,7 @@ dialog.palette[open] {
 }
 .welcome-agents {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
   gap: 12px;
 }
 .welcome-agent {
@@ -6899,6 +6918,63 @@ th[aria-sort="descending"] .usage-sort-icon::after {
   .usage-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .page:not(.hidden) {
+    animation: agt-page-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  dialog[open] {
+    opacity: 1;
+    transform: scale(1);
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition-behavior: allow-discrete;
+  }
+  @starting-style {
+    dialog[open] {
+      opacity: 0;
+      transform: scale(0.97) translateY(6px);
+    }
+    dialog[open]::backdrop {
+      opacity: 0;
+    }
+  }
+  dialog[open]::backdrop {
+    opacity: 1;
+    transition-property: opacity, display, overlay;
+    transition-duration: 200ms;
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
+  }
+  dialog.agent-sheet[open] {
+    transform: translateX(0);
+  }
+  @starting-style {
+    dialog.agent-sheet[open] {
+      opacity: 0.92;
+      transform: translateX(24px);
+    }
+  }
+  .agent-card:hover,
+  .identity-button:hover,
+  .usage-kpi:hover {
+    border-color: var(--border-strong);
+  }
+}
+@keyframes agt-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.usage-kpi,
+.identity-button {
+  transition: border-color 160ms ease-out, box-shadow 160ms ease-out, transform 160ms ease-out;
+}
+.identity-button:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
 }
 @media (max-width: 640px) {
   .usage-toolbar {
