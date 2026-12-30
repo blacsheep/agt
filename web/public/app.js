@@ -1012,7 +1012,7 @@ async function showAgentEdit(reference) {
       await tool('resource_write', { kind: 'agent', reference, create: false, expected_revision: agent.revision, data: { description: data.get('description'), ...executionData(data), prompt: data.get('prompt'), skills: data.getAll('skills'), mcps: data.getAll('mcps'), builtin_tools: data.getAll('builtin_tools') } });
       $('#modal').close(); await bootstrap(); notify($t('{0} 已更新，将在下一次运行生效。', [reference]));
     });
-  } catch (error) { if (generation === modalGeneration && $('#modal').open) { $('#modal-body').innerHTML = ''; modalError(error); } }
+  } catch (error) { if (generation === modalGeneration && $('#modal').open) { $('#modal-body').replaceChildren(); modalError(error); } }
 }
 function bindingFields(binding = {}) {
   return `<p class="form-note">${$t('模型步数默认不限，可在全局运行设置中调整；可随时停止讨论或停用 Agent。')}</p><div class="form-grid">${field($t('响应策略'), `<select name="policy">${options([['mentioned', $t('私聊 / 群内被提及')], ['all', $t('所有消息')], ['manual', $t('不自动回应')]], binding.policy || 'mentioned')}</select>`)}</div><div class="form-grid">${field($t('执行工作目录'), `<input name="cwd" value="${esc(binding.working_directory || state.boot.home)}" required>`)}</div>`;
@@ -1142,7 +1142,7 @@ async function showResourceDetail(kind, reference) {
       button.innerHTML = expanded ? `${$t('收起')} <span aria-hidden="true">↑</span>` : `${$t('展开全文')} <span aria-hidden="true">↓</span>`;
       if (!expanded) $('.prompt-reader').scrollIntoView({ block: 'start' });
     };
-  } catch (error) { if (generation === modalGeneration && $('#modal').open) { $('#modal-body').innerHTML = ''; modalError(error); } }
+  } catch (error) { if (generation === modalGeneration && $('#modal').open) { $('#modal-body').replaceChildren(); modalError(error); } }
 }
 async function showResourceDelete(kind, reference) {
   dialog($t('删除 {0} · {1}', [labels[kind], reference]), `<p class="form-note">${$t('正在检查资源引用与删除条件…')}</p>`);
@@ -1153,7 +1153,7 @@ async function showResourceDelete(kind, reference) {
     $('#modal-body').innerHTML = `<form id="modal-form"><p class="form-note">${$t('确认删除以下资源？删除后无法在 Web 撤销。此操作不会删除其他共享资源或聊天历史。')}</p><ul>${plan.items.map(item => `<li>${esc(item)}</li>`).join('')}</ul><div class="form-actions"><button id="cancel-resource-delete" class="secondary" type="button">${$t('取消')}</button><button class="primary" type="submit">${$t('确认删除')}</button></div></form>`;
     $('#cancel-resource-delete').onclick = closeModal;
     formHandler(async () => { await api('resource', { action: 'delete', kind, reference, confirm: plan.items }); $('#modal').close(); await bootstrap(); notify($t('{0} {1} 已删除。', [labels[kind], reference])); });
-  } catch (error) { if (generation === modalGeneration && $('#modal').open) { $('#modal-body').innerHTML = ''; modalError(error); } }
+  } catch (error) { if (generation === modalGeneration && $('#modal').open) { $('#modal-body').replaceChildren(); modalError(error); } }
 }
 function renderResources() {
   $('#resource-tabs').innerHTML = Object.entries(labels).filter(([k]) => k !== 'agent').map(([k, label]) => `<button data-kind="${k}" class="${k === state.resourceKind ? 'active' : ''}">${label} <small>${items(k).length}</small></button>`).join('');
@@ -1269,6 +1269,19 @@ $('#disable-agents').onclick = () => changeAgentEnabled(selectedAgents,false);
 $('#help').onclick = help; $('#new-agent').onclick = showAgent; $('#new-resource').onclick = showResource;
 $('#theme-select').value = AgtTheme.get();
 $('#theme-select').onchange = event => AgtTheme.set(event.target.value);
+const topbarPrefs = $('.topbar-prefs');
+if (topbarPrefs) {
+  document.addEventListener('pointerdown', event => {
+    if (topbarPrefs.open && !topbarPrefs.contains(event.target)) topbarPrefs.open = false;
+  });
+  topbarPrefs.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && topbarPrefs.open) {
+      event.stopPropagation();
+      topbarPrefs.open = false;
+      topbarPrefs.querySelector('summary')?.focus();
+    }
+  });
+}
 $('#new-chat').onclick = showNewChat; $('#execute').onclick = showReplyControls;
 $('#auto-reply').onchange = () => { $('#compose-hint').textContent = $('#auto-reply').checked ? $t('会调用模型 · Ctrl / ⌘ + Enter 发送') : $t('仅保存消息 · 可稍后点击「继续回复」'); };
 $('#pause-reply').onclick = async () => {
@@ -1286,6 +1299,7 @@ $('#search').oninput = () => { closeConversationMenu(); renderConversations(); }
 $('#clear-search').onclick = () => { $('#search').value=''; renderConversations(); $('#search').focus(); };
 $('#back-to-conversations').onclick = () => { document.body.classList.remove('mobile-chat-open'); layoutPreferences.conversations=false; renderLayout(); $('#search').focus({preventScroll:true}); };
 function resizeComposer() {
+  if (CSS.supports?.('field-sizing', 'content')) return;
   const input = $('#message-body');
   if (!input || !input.getClientRects().length) return;
   input.style.height = 'auto'; input.style.height = Math.min(152, Math.max(56,input.scrollHeight)) + 'px';
@@ -1514,7 +1528,7 @@ function closeCommandPanel(restoreFocus = false) {
   document.body.classList.remove('command-panel-open');
   $('#chat-commands').setAttribute('aria-expanded','false');
   $('#chat-tasks').setAttribute('aria-expanded','false');
-  $('#command-panel-body').innerHTML='';
+  $('#command-panel-body').replaceChildren();
   const mode = $('#command-panel').dataset.mode;
   if (restoreFocus) (mode === 'run' ? document.querySelector(`[data-thread-run="${CSS.escape($('#command-panel').dataset.run || '')}"] > summary`) || $('#message-body') : $(mode === 'approvals' ? '#ix-approvals' : mode === 'tasks' ? '#chat-tasks' : '#chat-commands')).focus();
   commandPanelHome.append($('#command-panel'));
@@ -1592,7 +1606,7 @@ async function showChatRuntime(kind) {
     if(generation!==commandGeneration || $('#command-panel').classList.contains('hidden'))return;
     $('#command-panel-body').innerHTML=`<p class="form-note">${$t('按 Agent 分别显示。最近执行模型来自后端返回值，可能与修改后的配置不同；没有记录时不推测。')}</p>${result.agents.map(a=>`<section class="command-agent"><div class="card-head"><strong>${esc(nameOf(a.principal))}</strong><span class="engine-pill">${a.engine==='native'?$t('AGT 内置'):esc(engineName(a.engine))}</span></div><dl class="resource-details"><dt>${$t('启用状态')}</dt><dd>${a.enabled?$t('已启用'):$t('已停用')}</dd><dt>${$t('配置模型')}</dt><dd>${esc(a.configured_model || $t('沿用外部引擎默认配置'))}</dd><dt>${$t('最近执行模型')}</dt><dd>${esc(a.last_run?.reported_model || $t('后端尚未报告'))}</dd><dt>${$t('最近执行')}</dt><dd>${esc(a.last_run ? stateNames[a.last_run.state] || a.last_run.state : $t('暂无记录'))}</dd>${a.harness?`<dt>Harness</dt><dd>${esc(a.harness)}</dd>`:''}</dl>${a.harness?`<button class="secondary" type="button" data-command-harness="${esc(a.harness)}">${$t('编辑共享环境…')}</button><p class="form-note">${$t('修改默认配置只影响新会话；已有会话保留配置快照。')}</p>`:''}</section>`).join('') || `<p class="form-note">${$t('本会话暂无已配置运行设置的 Agent。')}</p>`}`;
     $$('[data-command-harness]').forEach(b=>b.onclick=()=>showHarnessEdit(b.dataset.commandHarness));
-  } catch(e) {if(generation===commandGeneration && !$('#command-panel').classList.contains('hidden')){$('#command-panel-body').innerHTML='';commandPanelError(e);}}
+  } catch(e) {if(generation===commandGeneration && !$('#command-panel').classList.contains('hidden')){$('#command-panel-body').replaceChildren();commandPanelError(e);}}
 }
 
 async function showHarnessCommand(kind) {

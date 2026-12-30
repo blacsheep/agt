@@ -100,7 +100,15 @@ window.AgtPalette = (() => {
       if (entries.length) { index = (index + (event.key === 'ArrowDown' ? 1 : -1) + entries.length) % entries.length; highlight(); }
     } else if (event.key === 'Enter') { event.preventDefault(); choose(index); }
   });
-  dialog.addEventListener('click', event => { if (event.target === dialog) close(); });
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const outside = event => {
+      const r = dialog.getBoundingClientRect();
+      return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    dialog.addEventListener('pointerdown', event => { pressedOutside = outside(event); });
+    dialog.addEventListener('pointerup', event => { if (pressedOutside && outside(event)) close(); });
+  }
   document.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !event.isComposing) {
       if (dialog.open) { event.preventDefault(); close(); return; }

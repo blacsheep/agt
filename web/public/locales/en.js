@@ -1635,4 +1635,8 @@ AgtI18n.add('en', {
   "暂无匹配的明细记录": "No matching usage records",
   "调整筛选条件或稍后刷新重试。": "Adjust the filters or refresh to try again.",
   "正在读取 Token 用量…": "Loading token usage…",
+  "可排序": "Sortable",
+  "升序": "ascending",
+  "降序": "descending",
+  "已按 {0} {1}排序，共 {2} 行": "Sorted by {0}, {1}, {2} rows",
 });

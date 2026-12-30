@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title data-i18n>AGT Studio · 多 Agent 工作台</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <script src="/theme.js"></script>
@@ -309,8 +310,8 @@
       <div id="modal-error" class="form-error hidden" role="alert"></div>
     </dialog>
     <div data-i18n-attr="aria-label" id="conversation-menu" class="context-menu hidden" role="menu" aria-label="会话操作"></div>
-      <dialog id="agent-detail" class="agent-sheet" aria-labelledby="agent-detail-title"></dialog>
-    <dialog data-i18n-attr="aria-label" id="palette" class="palette" aria-label="命令面板">
+      <dialog id="agent-detail" class="agent-sheet" closedby="any" aria-labelledby="agent-detail-title"></dialog>
+    <dialog data-i18n-attr="aria-label" id="palette" class="palette" closedby="any" aria-label="命令面板">
       <div class="palette-search"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input data-i18n-attr="placeholder" id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" placeholder="搜索会话、联系人、页面或操作…" autocomplete="off" /><kbd>Esc</kbd></div>
       <ul data-i18n-attr="aria-label" id="palette-list" role="listbox" aria-label="结果"></ul>
       <p class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd> <span data-i18n>选择</span></span><span><kbd>Enter</kbd> <span data-i18n>打开</span></span><span><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>K</kbd> <span data-i18n>随时唤起</span></span></p>

@@ -163,7 +163,15 @@ window.AgtAgentDetail = (() => {
     loadChats();
   }
   function close() { if (sheet.open) sheet.close(); }
-  sheet.addEventListener('click', event => { if (event.target === sheet) close(); });
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const outside = event => {
+      const r = sheet.getBoundingClientRect();
+      return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    sheet.addEventListener('pointerdown', event => { pressedOutside = outside(event); });
+    sheet.addEventListener('pointerup', event => { if (pressedOutside && outside(event)) close(); });
+  }
   sheet.addEventListener('close', () => { request++; reference = null; });
 
   return {

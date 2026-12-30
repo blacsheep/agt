@@ -1,7 +1,60 @@
 /* Token usage ledger view: per-agent summary, judgment breakdown, coverage, and recent records. */
 window.AgtUsage = (() => {
   const filters = { range: 'all', agent: '', purpose: '', missingOnly: false, limit: 50 };
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const sortState = { key: null, dir: 'descending' };
+
   let initialized = false, loaded = false, generation = 0, lastSummary = null, lastList = null;
+
+  function sortRowsByState(table, statusEl, button) {
+    const th = button.closest('th');
+    const tbody = table.tBodies[0];
+    if (!th || !tbody) return;
+    const key = th.dataset.sortKey;
+    const type = th.dataset.sortType || 'text';
+    const nextDir = th.getAttribute('aria-sort') === 'ascending' ? 'descending' : 'ascending';
+    sortState.key = key;
+    sortState.dir = nextDir;
+    for (const header of table.tHead.rows[0].cells) header.removeAttribute('aria-sort');
+    th.setAttribute('aria-sort', nextDir);
+    const factor = nextDir === 'ascending' ? 1 : -1;
+    const index = th.cellIndex;
+    const rows = [...tbody.rows];
+    rows.sort((a, b) => {
+      if (type === 'number') {
+        const av = a.cells[index].dataset.value;
+        const bv = b.cells[index].dataset.value;
+        const aMissing = av === '' || av === undefined;
+        const bMissing = bv === '' || bv === undefined;
+        if (aMissing && bMissing) return 0;
+        if (aMissing) return 1;
+        if (bMissing) return -1;
+        return factor * (Number(av) - Number(bv));
+      }
+      const at = a.cells[index].dataset.value ?? a.cells[index].textContent.trim();
+      const bt = b.cells[index].dataset.value ?? b.cells[index].textContent.trim();
+      return factor * collator.compare(at, bt);
+    });
+    if (typeof tbody.moveBefore === 'function') {
+      for (const row of rows) tbody.moveBefore(row, null);
+    } else {
+      tbody.append(...rows);
+    }
+    if (statusEl) {
+      const dirLabel = nextDir === 'ascending' ? $t('升序') : $t('降序');
+      statusEl.textContent = $t('已按 {0} {1}排序，共 {2} 行', [button.textContent.trim(), dirLabel, rows.length]);
+    }
+  }
+
+  function applySortFromState(table) {
+    if (!sortState.key || !table?.tHead) return;
+    const th = table.tHead.querySelector(`th[data-sort-key="${sortState.key}"]`);
+    const button = th?.querySelector('button');
+    if (!th || !button) return;
+    // Set opposite so sortRowsByState lands on saved direction.
+    th.setAttribute('aria-sort', sortState.dir === 'ascending' ? 'descending' : 'ascending');
+    sortRowsByState(table, null, button);
+  }
 
   const PURPOSE_LABELS = () => ({
     execution: $t('业务执行'),
@@ -188,19 +241,19 @@ window.AgtUsage = (() => {
       const noKnown = !row.has_known_usage && row.total_tokens === null;
       const fmtMetric = v => noKnown ? '<span class="usage-unknown">—</span>' : esc(fmtNum(v));
       return `<tr class="${selected ? 'is-selected' : ''}" data-usage-agent-row="${esc(row.agent_ref)}">
-        <th scope="row" class="usage-sticky-col">
+        <th scope="row" class="usage-sticky-col" data-value="${esc(name)}">
           <button type="button" class="usage-agent-btn" data-usage-filter-agent="${esc(row.agent_ref)}" aria-pressed="${selected}" title="${$t('点击筛选该 Agent 的明细')}">
             <strong>${esc(name)}</strong>
             ${name !== row.agent_ref ? `<small>${esc(row.agent_ref)}</small>` : ''}
           </button>
         </th>
-        <td class="num">${fmtMetric(row.execution_tokens)}</td>
-        <td class="num" title="${$t('参与 {0} · 分诊 {1} · 审核 {2}', [fmtNum(row.participation_tokens), fmtNum(row.triage_tokens), fmtNum(row.model_review_tokens)])}">
+        <td class="num" data-value="${noKnown ? '' : esc(row.execution_tokens)}">${fmtMetric(row.execution_tokens)}</td>
+        <td class="num" data-value="${noKnown ? '' : esc(row.judgment_tokens)}" title="${$t('参与 {0} · 分诊 {1} · 审核 {2}', [fmtNum(row.participation_tokens), fmtNum(row.triage_tokens), fmtNum(row.model_review_tokens)])}">
           <span class="usage-cell-main">${fmtMetric(row.judgment_tokens)}</span>
           ${!noKnown && row.judgment_tokens > 0 ? `<small class="usage-cell-sub">${esc(`${fmtNum(row.participation_tokens)} / ${fmtNum(row.triage_tokens)} / ${fmtNum(row.model_review_tokens)}`)}</small>` : ''}
         </td>
-        <td class="num">${fmtMetric(row.compaction_tokens)}</td>
-        <td class="num">${fmtMetric(row.mixed_tokens)}</td>
+        <td class="num" data-value="${noKnown ? '' : esc(row.compaction_tokens)}">${fmtMetric(row.compaction_tokens)}</td>
+        <td class="num" data-value="${noKnown ? '' : esc(row.mixed_tokens)}">${fmtMetric(row.mixed_tokens)}</td>
         <td class="num">
           <span class="usage-cell-main">${noKnown ? '<span class="usage-unknown">—</span>' : esc(`${fmtNum(row.input)} / ${fmtNum(row.output)}`)}</span>
         </td>
@@ -208,14 +261,15 @@ window.AgtUsage = (() => {
           <span class="usage-cell-main">${noKnown ? '<span class="usage-unknown">—</span>' : esc(`${fmtNum(row.cached)} / ${fmtNum(row.reasoning)}`)}</span>
         </td>
         <td class="num">${coverageHtml(row)}</td>
-        <td class="num usage-total-cell">
+        <td class="num usage-total-cell" data-value="${row.total_tokens === null ? '' : esc(row.total_tokens)}">
           <span class="${row.total_tokens === null ? 'usage-unknown' : ''}">${esc(fmtTotal(row.total_tokens))}</span>${missingTag}
         </td>
       </tr>`;
     }).join('');
 
+    const sortBtn = (label) => `<button type="button" class="usage-sort-btn" commandfor="usage-agents-table" command="--sort" aria-description="${$t('可排序')}">${label}<span class="usage-sort-icon" aria-hidden="true"></span></button>`;
     const agentsSection = `
-      <section class="panel usage-panel" aria-labelledby="usage-agents-title">
+      <section class="panel usage-panel">
         <header class="usage-panel-head">
           <div>
             <h2 id="usage-agents-title">${$t('按 Agent 汇总')}</h2>
@@ -223,21 +277,22 @@ window.AgtUsage = (() => {
           </div>
           <span class="usage-panel-count">${$t('{0} 个 Agent', [agents.length])}</span>
         </header>
+        <p id="usage-sort-status" class="sr-only" role="status"></p>
         ${agents.length ? `
-        <div class="usage-table-wrap" role="region" aria-label="${$t('Agent Token 汇总表')}" tabindex="0">
-          <table class="usage-table">
-            <caption class="sr-only">${$t('按 Agent 汇总的 Token 消耗与覆盖率')}</caption>
+        <div class="usage-table-wrap" role="region" aria-labelledby="usage-agents-caption" tabindex="0">
+          <table id="usage-agents-table" class="usage-table">
+            <caption id="usage-agents-caption" class="sr-only">${$t('按 Agent 汇总的 Token 消耗与覆盖率')}</caption>
             <thead>
               <tr>
-                <th scope="col" class="usage-sticky-col">${$t('Agent')}</th>
-                <th scope="col" class="num">${$t('业务执行')}</th>
-                <th scope="col" class="num">${$t('自动判断')}</th>
-                <th scope="col" class="num">${$t('上下文压缩')}</th>
-                <th scope="col" class="num">${$t('混合')}</th>
+                <th scope="col" class="usage-sticky-col" data-sort-key="agent" data-sort-type="text">${sortBtn($t('Agent'))}</th>
+                <th scope="col" class="num" data-sort-key="execution" data-sort-type="number">${sortBtn($t('业务执行'))}</th>
+                <th scope="col" class="num" data-sort-key="judgment" data-sort-type="number">${sortBtn($t('自动判断'))}</th>
+                <th scope="col" class="num" data-sort-key="compaction" data-sort-type="number">${sortBtn($t('上下文压缩'))}</th>
+                <th scope="col" class="num" data-sort-key="mixed" data-sort-type="number">${sortBtn($t('混合'))}</th>
                 <th scope="col" class="num">${$t('输入 / 输出')}</th>
                 <th scope="col" class="num">${$t('缓存 / 推理')}</th>
                 <th scope="col" class="num">${$t('覆盖率')}</th>
-                <th scope="col" class="num">${incomplete ? $t('已知总计') : $t('总计')}</th>
+                <th scope="col" class="num" data-sort-key="total" data-sort-type="number">${sortBtn(incomplete ? $t('已知总计') : $t('总计'))}</th>
               </tr>
             </thead>
             <tbody>${agentRows}</tbody>
@@ -281,7 +336,7 @@ window.AgtUsage = (() => {
     }).join('');
     const drawerOpen = $('#usage-records-drawer')?.open ?? true;
     return `
-      <section class="panel usage-panel usage-records-panel" aria-labelledby="usage-records-title">
+      <section class="panel usage-panel usage-records-panel">
         <header class="usage-panel-head">
           <div>
             <h2 id="usage-records-title">${$t('最近记录明细')}</h2>
@@ -298,9 +353,9 @@ window.AgtUsage = (() => {
         <details id="usage-records-drawer" class="usage-records-drawer" ${drawerOpen ? 'open' : ''}>
           <summary class="usage-drawer-toggle">${$t('展开 / 收起明细列表')}</summary>
           ${rows?.length ? `
-          <div class="usage-table-wrap" role="region" aria-label="${$t('Token 用量明细表')}" tabindex="0">
+          <div class="usage-table-wrap" role="region" aria-labelledby="usage-records-caption" tabindex="0">
             <table class="usage-table usage-records-table">
-              <caption class="sr-only">${$t('最近的 Token 用量记录明细')}</caption>
+              <caption id="usage-records-caption" class="sr-only">${$t('最近的 Token 用量记录明细')}</caption>
               <thead>
                 <tr>
                   <th scope="col" class="usage-sticky-col">${$t('时间')}</th>
@@ -338,6 +393,19 @@ window.AgtUsage = (() => {
         refresh();
       };
     });
+    const table = $('#usage-agents-table');
+    const statusEl = $('#usage-sort-status');
+    if (table) {
+      table.addEventListener('command', event => {
+        if (event.command === '--sort' && event.source) sortRowsByState(table, statusEl, event.source);
+      });
+      if (!('commandForElement' in HTMLButtonElement.prototype)) {
+        table.querySelectorAll('thead button[command="--sort"]').forEach(btn => {
+          btn.addEventListener('click', () => sortRowsByState(table, statusEl, btn));
+        });
+      }
+      applySortFromState(table);
+    }
     const limitSelect = $('#usage-limit');
     if (limitSelect) {
       limitSelect.onchange = () => {

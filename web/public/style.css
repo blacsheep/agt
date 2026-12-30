@@ -519,10 +519,13 @@ button:focus-visible, a:focus-visible {
 }
 
 /* ======== Application shell: rail, top bar, pages ======== */
-.context-menu button:hover, .context-menu button:focus {
-  background: var(--s-eff3ff, #eff3ff);
-  outline: none;
-  color: var(--i-245bdb, #245bdb);
+.context-menu button:hover, .context-menu button:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+.context-menu button:focus-visible {
+  outline: 2px solid var(--accent-fill, var(--accent));
+  outline-offset: -2px;
 }
 
 /* ======== Tokens and base elements ======== */
@@ -2191,6 +2194,33 @@ button:disabled {
    --s-* tokens are surfaces (backgrounds, borders, shadows), --i-* tokens are ink (text, icons).
    A new colour is written as var(--s-<hex>, #hex) or var(--i-<hex>, #hex) and gets a dark value here.
    Accent fills use --accent-fill so text and filled controls can keep contrast separately. */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+  button, select, .usage-toolbar .usage-check, .usage-sort-btn {
+    min-block-size: var(--target-size);
+  }
+}
+h1, h2, h3 {
+  text-wrap: balance;
+}
+p, li {
+  text-wrap: pretty;
+}
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
 :root[data-theme=dark] {
   color-scheme: dark;
   --i-b04735: #de9487;
@@ -2277,6 +2307,8 @@ button:disabled {
    hairline precision. Pure grayscale carries structure; semantic hues and identity tones
    appear strictly as quiet signals. */
 :root {
+  color-scheme: light dark;
+  --target-size: 24px;
   --canvas: #f6f6f7;
   --surface: #ffffff;
   --surface-2: #f4f4f5;
@@ -2331,6 +2363,33 @@ button:disabled {
   --rail-width: 64px;
   font-family: var(--font);
   color: var(--text);
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+  button, select, .usage-toolbar .usage-check, .usage-sort-btn {
+    min-block-size: var(--target-size);
+  }
+}
+h1, h2, h3 {
+  text-wrap: balance;
+}
+p, li {
+  text-wrap: pretty;
+}
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 :root[data-theme=dark] {
   --canvas: #0a0a0c;
@@ -3786,6 +3845,11 @@ main {
 }
 .composer textarea {
   display: block;
+  field-sizing: content;
+  width: 100%;
+  height: auto;
+  min-block-size: 56px;
+  max-block-size: 152px;
   min-height: 44px;
   max-height: 168px;
   margin: 4px 0 6px;
@@ -6450,7 +6514,7 @@ dialog.agent-sheet::backdrop {
   display: grid;
   gap: 6px;
   align-content: start;
-  min-height: 114px;
+  min-height: 122px;
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--r-md);
@@ -6629,7 +6693,54 @@ dialog.agent-sheet::backdrop {
 .usage-table-wrap {
   max-width: 100%;
   overflow-x: auto;
+  container-type: inline-size;
   -webkit-overflow-scrolling: touch;
+}
+.usage-table thead th:has(> .usage-sort-btn) {
+  padding: 0;
+}
+.usage-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  width: 100%;
+  min-block-size: 32px;
+  padding: 10px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+.usage-table th.num .usage-sort-btn {
+  justify-content: flex-end;
+}
+.usage-sort-btn:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.usage-sort-btn:focus-visible {
+  outline: 2px solid var(--accent-fill, var(--accent));
+  outline-offset: -2px;
+}
+.usage-sort-icon::after {
+  content: "↕";
+  font-size: 10px;
+  opacity: .35;
+}
+th[aria-sort="ascending"] .usage-sort-icon::after {
+  content: "↑";
+  opacity: 1;
+  color: var(--text);
+}
+th[aria-sort="descending"] .usage-sort-icon::after {
+  content: "↓";
+  opacity: 1;
+  color: var(--text);
 }
 .usage-table {
   width: 100%;
