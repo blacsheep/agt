@@ -108,7 +108,7 @@ impl PreparedHarness {
                         s
                     };
                     s.with_resource_management(resource_management)
-                        .with_skill_agent(Some(record.request.agent.clone()))
+                        .with_mounted_skills(agent.skills.clone())
                         .with_discussion(discussion.map(str::to_owned))
                         .with_run(Some(record.id.clone()))
                 })
@@ -224,6 +224,31 @@ impl PreparedHarness {
             &json!({"agent":format!("{agent:?}"),"harness":config,"worktree":wt_key,"input_format":3,"instructions":config_instructions,"tools":all_tools}),
         )?)))
     }
+    pub(super) fn verify_checkpoint(
+        &self,
+        store: &RunStore,
+        session: &crate::harness_sessions::HarnessSession,
+        record: &RunRecord,
+        previous: &str,
+    ) -> Result<String> {
+        let crate::work::wait::Checkpoint::External {
+            session_record,
+            thread_id,
+            config_fingerprint,
+        } = store.checkpoint(previous)?
+        else {
+            return Err(error("checkpoint engine mismatch"));
+        };
+        if session_record != self.scope
+            || config_fingerprint != record.config_fingerprint
+            || session.session_id.as_deref() != Some(thread_id.as_str())
+        {
+            return Err(error(
+                "engine session or configuration changed since suspension; inspect before new work",
+            ));
+        }
+        Ok(thread_id)
+    }
     pub(super) fn input(
         &self,
         home: &Path,
@@ -231,7 +256,7 @@ impl PreparedHarness {
         store: &RunStore,
         task: Option<&ScheduledTask>,
         session: &crate::harness_sessions::HarnessSession,
-    ) -> Result<(Option<String>, String, HarnessConfig)> {
+    ) -> Result<(Option<String>, Option<String>, String, HarnessConfig)> {
         let Self {
             scope,
             sessions,
@@ -282,22 +307,11 @@ impl PreparedHarness {
             .map_err(error)?
             .and_then(|i| i.resume_from);
         if let Some(previous) = &previous {
-            let crate::work::wait::Checkpoint::External {
-                session_record,
-                thread_id,
-                config_fingerprint,
-            } = store.checkpoint(previous)?
+            let crate::work::wait::Checkpoint::External { thread_id, .. } =
+                store.checkpoint(previous)?
             else {
                 return Err(error("checkpoint engine mismatch"));
             };
-            if session_record != *scope
-                || config_fingerprint != record.config_fingerprint
-                || session.session_id.as_deref() != Some(thread_id.as_str())
-            {
-                return Err(error(
-                    "engine session or configuration changed since suspension; inspect before new work",
-                ));
-            }
             thread = Some(thread_id);
         }
         let input = if let Some(previous) = &previous {
@@ -322,6 +336,6 @@ impl PreparedHarness {
                 "external input exceeds 1 MiB; reset context or shorten the request",
             ));
         }
-        Ok((thread, input, effective))
+        Ok((previous, thread, input, effective))
     }
 }

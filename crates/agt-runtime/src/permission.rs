@@ -137,10 +137,10 @@ impl PermissionLoop {
         struct Guard<'a>(&'a ApprovalStore, &'a str);
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
-                let _ = self.0.invalidate_run(self.1);
+                let _ = self.0.invalidate_item(self.1);
             }
         }
-        let _guard = Guard(&store, &scope.run_id);
+        let _guard = Guard(&store, &item.id);
         if store.rule_allows(agent, tool)? {
             // Recorded like any decision, so the approval history shows why it ran.
             store.decide_as(

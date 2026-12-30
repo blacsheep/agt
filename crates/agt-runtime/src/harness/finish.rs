@@ -39,18 +39,32 @@ impl HarnessRun<'_> {
                 .execution
                 .as_ref()
                 .is_some_and(|e| e["turn_status"] == "completed");
-        let result = (if completion_won {
-            execution_lock.check().map_err(error)
+        let result = if let Some(stopped) = &state.stopped {
+            let (err, code) = match stopped {
+                RuntimeError::Stopped(code) => (RuntimeError::Stopped(*code), *code),
+                _ => (
+                    RuntimeError::Canceled,
+                    crate::StopCode::CancellationRequested,
+                ),
+            };
+            record
+                .termination
+                .get_or_insert_with(|| crate::Termination::new(code));
+            Err(err)
         } else {
-            self.check()
-        })
-        .and_then(|_| {
-            if state.awaiting && self.completed.get() {
-                Ok(String::new())
+            (if completion_won {
+                execution_lock.check().map_err(error)
             } else {
-                result.map_err(error)
-            }
-        });
+                self.check()
+            })
+            .and_then(|_| {
+                if state.awaiting && self.completed.get() {
+                    Ok(String::new())
+                } else {
+                    result.map_err(error)
+                }
+            })
+        };
         invocation.finish(
             if result.is_ok() {
                 crate::CallState::Succeeded

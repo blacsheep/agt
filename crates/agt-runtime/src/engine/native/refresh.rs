@@ -84,6 +84,13 @@ impl NativeRun<'_, '_> {
                 self.record.config_fingerprint = Some(fingerprint.clone());
                 self.runtime.store.save(self.record)?;
                 self.transcript.messages[0] = super::system_message(&agent, &self.record.request);
+                if let Some(framework) = &mut self.framework
+                    && let Some(definition) = &agent.definition
+                {
+                    framework
+                        .service
+                        .set_mounted_skills(definition.skills.clone());
+                }
                 self.agent = agent;
                 if let Some(tools) = tools {
                     self.tools = tools; // Close the old session only after the candidate is ready.

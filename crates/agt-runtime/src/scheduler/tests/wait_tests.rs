@@ -675,8 +675,33 @@ fn multiple_dependencies_wait_for_all_and_unknown_wakes_early() {
 #[cfg(unix)]
 #[test]
 fn codex_wait_handoffs_only_completed_turn_and_resumes_same_thread() {
+    run_codex_wait(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_wait_handoffs_only_completed_turn_and_resumes_same_thread_with_mcp() {
+    run_codex_wait(true);
+}
+
+#[cfg(unix)]
+fn run_codex_wait(with_mcp: bool) {
     for failed in [false, true] {
         let (home, user, chat) = external_fixture();
+        if with_mcp {
+            let fixture =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp.py");
+            let doc = agt_mcp::McpDocument::stdio(
+                "helper",
+                "python3",
+                vec![fixture.to_string_lossy().into_owned()],
+                [],
+                fixture.parent().unwrap(),
+            )
+            .unwrap();
+            agt_mcp::McpStore::new(home.path()).add(doc).unwrap();
+            AgentStore::new(home.path()).add_mcp("a", "helper").unwrap();
+        }
         AgentStore::new(home.path())
             .update_in(&agt_core::CategoryName::default(), "a", |c| {
                 c.builtin_tools

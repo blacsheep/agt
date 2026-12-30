@@ -11,9 +11,9 @@
 
 ## 作用
 
-MCP 资源描述如何启动（stdio）或连接（HTTP）一个 [Model Context Protocol](https://modelcontextprotocol.io) 服务。把它挂载到 Native Agent 上，Agent 就能调用它的工具。每次执行开始时，Agent 会连接自己的 MCP 服务；每次调用都会按工具的输入 schema 和[审批策略](./permissions.md)检查。
+MCP 资源描述如何启动（stdio）或连接（HTTP）一个 [Model Context Protocol](https://modelcontextprotocol.io) 服务。把它挂载到 Native Agent 或 Harness Agent（如 Codex、Claude Code、OpenCode、Antigravity、Pi）上，Agent 就能调用它的工具。每次执行开始时，AGT 会连接该 Agent 挂载的 MCP 服务；对 Harness Agent，这些服务会通过 AGT 的本地桥接工具（`framework_mcp_<server>_<tool>_<hash>`）代理暴露。每次调用都会按工具的输入 schema 和[审批策略](./permissions.md)检查。
 
-注册服务不会让任何人获得使用权；只有挂载了它的 Agent 才能使用。Harness Agent（Codex、Claude Code、DeepSeek Harness）不使用这些资源，请在 Harness 中配置 MCP。
+注册服务不会让任何人获得使用权；只有挂载了它的 Agent 才能使用。除 AGT 托管的 MCP 资源外，Harness Agent 仍可继续使用其自身配置中的原生 MCP。
 
 ## 怎么用
 
@@ -121,4 +121,4 @@ agt agent update researcher --add-mcp files
 
 - [Agent](./agent.md)：挂载服务
 - [权限审批](./permissions.md)：每次调用的审批
-- [Harness](./harness.md)：使用自身 MCP 配置的 Harness Agent
+- [Harness](./harness.md)：通过 AGT 桥接使用挂载 MCP，同时保留自身 MCP 配置

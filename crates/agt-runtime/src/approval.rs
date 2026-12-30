@@ -341,6 +341,17 @@ impl ApprovalStore {
             result => result,
         }
     }
+    pub(crate) fn invalidate_item(&self, id: &str) -> Result<()> {
+        let item = self.raw(id)?;
+        if !item.delivery.is_final() {
+            self.change(
+                &item.id,
+                item.decision.is_none().then_some(ApprovalState::Canceled),
+                Some(item.delivery.abandoned()),
+            )?;
+        }
+        Ok(())
+    }
     pub(crate) fn invalidate_run(&self, run: &str) -> Result<()> {
         for item in self.all()? {
             if item.run_id == run && !item.delivery.is_final() {

@@ -12,7 +12,8 @@ pub struct ToolService {
     messaging: Messaging,
     resource_management: bool,
     mcp_probe_enabled: bool,
-    skill_agent: Option<String>,
+    /// Frozen snapshot of the skills mounted on the running Agent (`None` outside hosted runs).
+    mounted_skills: Option<Vec<agt_core::ResourceRef>>,
     harness: Option<Box<dyn crate::HarnessControl>>,
     execution: Option<Box<dyn crate::ExecutionControl>>,
     work: Option<Box<dyn crate::WorkControl>>,
@@ -24,7 +25,7 @@ impl ToolService {
             mcp_probe_enabled: actor.role == Role::Manager,
             messaging: Messaging::open(home, actor)?,
             resource_management: false,
-            skill_agent: None,
+            mounted_skills: None,
             harness: None,
             execution: None,
             work: None,
@@ -71,8 +72,9 @@ impl ToolService {
         if agt_config::RuntimeConfig::load(&self.home).is_ok_and(|c| c.memory.enabled) {
             result.extend(crate::memory::schemas());
         }
-        if self.skill_agent.is_some()
-            && (self.resource_management || !self.mounted_skills().is_empty())
+        if self.mounted_skills.is_some()
+            && (self.resource_management
+                || self.mounted_skills.as_ref().is_some_and(|s| !s.is_empty()))
         {
             let string = json!({"type":"string"});
             result.extend([
@@ -158,22 +160,15 @@ impl ToolService {
         self.resource_management = enabled;
         self
     }
-    /// Scope `skill_read` and `skill_file` to the skills currently mounted on this Agent.
-    pub fn with_skill_agent(mut self, agent: Option<String>) -> Self {
-        self.skill_agent = agent;
+    /// Scope `skill_read` and `skill_file` to the snapshot of skills mounted on this Agent.
+    /// Never re-reads `agent.yaml` from disk, so failed capability refreshes keep the previous grant.
+    pub fn with_mounted_skills(mut self, skills: Vec<agt_core::ResourceRef>) -> Self {
+        self.mounted_skills = Some(skills);
         self
     }
-    fn mounted_skills(&self) -> Vec<agt_core::ResourceRef> {
-        let Some(agent) = &self.skill_agent else {
-            return Vec::new();
-        };
-        let Ok((category, name)) = crate::named_ref(agent) else {
-            return Vec::new();
-        };
-        agt_agent::AgentStore::new(&self.home)
-            .read_in(&category, &name)
-            .map(|stored| stored.config.skills)
-            .unwrap_or_default()
+    /// Replace the mounted-skills snapshot after a successful capability refresh.
+    pub fn set_mounted_skills(&mut self, skills: Vec<agt_core::ResourceRef>) {
+        self.mounted_skills = Some(skills);
     }
     fn resolve_mounted_skill(
         &self,
@@ -182,7 +177,9 @@ impl ToolService {
         let (category, name) = crate::resources::resource_ref("skill", raw)?;
         let package: agt_core::PackageRef = name.parse()?;
         if !self
-            .mounted_skills()
+            .mounted_skills
+            .as_deref()
+            .unwrap_or(&[])
             .iter()
             .any(|s| s.category() == &category && s.package() == &package)
         {
@@ -1422,7 +1419,7 @@ mod tests {
 
         let service = ToolService::open(home.path(), actor)
             .unwrap()
-            .with_skill_agent(Some("default/worker".into()));
+            .with_mounted_skills(agent.skills.clone());
         let read = service
             .call("skill_read", json!({"reference": "alpha"}))
             .unwrap();

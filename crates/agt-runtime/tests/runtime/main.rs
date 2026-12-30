@@ -1859,3 +1859,110 @@ fn mcp_alias(reference: &str, tool: &str) -> String {
     }
     format!("mcp_{readable}_{short}")
 }
+
+#[test]
+fn skill_falls_back_to_inline_body_when_tool_call_disabled() {
+    let home = home();
+    ModelStore::new(home.path())
+        .update(
+            "fast",
+            agt_model::ModelConfigUpdate {
+                tool_call: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let skill = agt_skill::SkillStore::new(home.path())
+        .create(agt_skill::SkillCreateOptions::new("alpha", "Test skill.").unwrap())
+        .unwrap();
+    std::fs::write(
+        &skill.path,
+        "---\nname: alpha\ndescription: Test skill.\n---\nunique-body-marker\n",
+    )
+    .unwrap();
+    AgentStore::new(home.path())
+        .add_skill("a", "alpha")
+        .unwrap();
+    let mut model = Script::new(vec![("default/a", text("done"))]);
+    let record = Runtime::open(home.path(), &mut model, &DefaultMcpClientFactory)
+        .unwrap()
+        .run(request(), &CancellationToken::new())
+        .unwrap();
+    assert_eq!(record.state, RunState::Completed);
+    let prompt = model.seen[0].1[0].to_string();
+    assert!(prompt.contains("unique-body-marker"), "{prompt}");
+    assert!(!prompt.contains("framework_skill_read"), "{prompt}");
+}
+#[test]
+fn failed_skill_refresh_keeps_previous_skill_snapshot() {
+    let home = home();
+    mount_resources(home.path(), "a");
+    let store = agt_skill::SkillStore::new(home.path());
+    for name in ["alpha", "beta"] {
+        let skill = store
+            .create(agt_skill::SkillCreateOptions::new(name, "Test skill.").unwrap())
+            .unwrap();
+        let tools = if name == "beta" {
+            "allowed-tools: Read\n"
+        } else {
+            ""
+        };
+        std::fs::write(
+            &skill.path,
+            format!(
+                "---\nname: {name}\ndescription: Test skill.\n{tools}---\n{name}-body-marker\n"
+            ),
+        )
+        .unwrap();
+    }
+    AgentStore::new(home.path())
+        .add_skill("a", "alpha")
+        .unwrap();
+    let mut model = Script::new(vec![
+        (
+            "default/a",
+            calls(vec![call(
+                "update",
+                "framework_resource_write",
+                json!({"kind":"agent","reference":"a","create":false,"data":{"skills":["beta"]}}),
+            )]),
+        ),
+        (
+            "default/a",
+            calls(vec![
+                call(
+                    "read-old",
+                    "framework_skill_read",
+                    json!({"reference":"alpha"}),
+                ),
+                call(
+                    "read-new",
+                    "framework_skill_read",
+                    json!({"reference":"beta"}),
+                ),
+            ]),
+        ),
+        ("default/a", text("done")),
+    ]);
+    let run = Runtime::open(home.path(), &mut model, &DefaultMcpClientFactory)
+        .unwrap()
+        .run(request(), &CancellationToken::new())
+        .unwrap();
+    assert_eq!(run.state, RunState::Completed);
+    let result = &model.seen[2].1;
+    let out = result
+        .iter()
+        .rev()
+        .take(4)
+        .map(|v| v["content"].to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        out.contains("retains its previous tools and Skills"),
+        "{out}"
+    );
+    assert!(
+        out.contains("alpha-body-marker") && !out.contains("beta-body-marker"),
+        "{out}"
+    );
+}

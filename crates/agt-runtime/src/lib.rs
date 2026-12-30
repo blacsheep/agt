@@ -52,8 +52,9 @@ pub use agt_inference::{
 pub(crate) use agt_inference::{canonical_agent, context, fingerprint, model};
 pub use store::{RunRecord, RunState, RunStore};
 
-/// Build a readable, collision-free MCP tool alias matching `^[a-z0-9_]{1,64}$`.
+/// Build a readable, bounded MCP tool alias matching `^[a-z0-9_]{1,64}$`.
 /// Format: `<prefix><server>_<tool>_<8-hex>` (truncated cleanly to 64 chars total).
+/// The 8-hex digest keeps aliases compact while disambiguating slug collisions; callers still reject duplicate aliases explicitly.
 pub(crate) fn mcp_tool_alias(prefix: &str, reference: &str, server: &str, tool: &str) -> String {
     let key = serde_json::to_vec(&(reference, tool)).expect("serializable MCP key");
     let hash = &fingerprint(&key)[..8];

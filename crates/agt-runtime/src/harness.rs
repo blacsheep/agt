@@ -53,7 +53,8 @@ pub(crate) fn execute(
         .map_err(error)?;
     // Read configuration after acquiring the same lock used by session controls.
     let mut session = prepared.sessions.get(&prepared.scope).map_err(error)?;
-    let (thread, input, effective_config) = prepared.input(home, record, store, task, &session)?;
+    let (previous, mut thread, input, effective_config) =
+        prepared.input(home, record, store, task, &session)?;
     if effective_config.workspace == agt_harness::WorkspaceMode::Worktree {
         session.worktree = prepared.sessions.worktree(&prepared.scope).map_err(error)?;
     }
@@ -79,6 +80,9 @@ pub(crate) fn execute(
     if !mcp_tools.is_empty() {
         record.config_fingerprint =
             prepared.fingerprint(&session.config, session.worktree.as_ref(), &mcp_tools)?;
+    }
+    if let Some(previous) = &previous {
+        thread = Some(prepared.verify_checkpoint(store, &session, record, previous)?);
     }
     let mut permissions = if mcp_gateway.is_some() {
         Some(crate::permission::PermissionLoop::load(home)?)

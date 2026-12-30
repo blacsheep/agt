@@ -11,9 +11,9 @@
 
 ## What it does
 
-An MCP resource describes how to start (stdio) or reach (HTTP) one [Model Context Protocol](https://modelcontextprotocol.io) server. Attach it to native agents, and they can call its tools. Each run connects to the agent's MCP servers at the start, and every call is checked against the tool's input schema and the [approval policy](./permissions.md).
+An MCP resource describes how to start (stdio) or reach (HTTP) one [Model Context Protocol](https://modelcontextprotocol.io) server. Attach it to native agents or harness agents (such as Codex, Claude Code, OpenCode, Antigravity, or Pi), and they can call its tools. Each run connects to the agent's mounted MCP servers at the start; for harness agents, AGT proxies them through local bridge tools (`framework_mcp_<server>_<tool>_<hash>`). Every call is checked against the tool's input schema and the [approval policy](./permissions.md).
 
-Registering a server does not give anyone access; only agents it is attached to can use it. Harness agents (Codex, Claude Code, DeepSeek Harness) do not use these resources; configure MCP in the harness instead.
+Registering a server does not give anyone access; only agents it is attached to can use it. Alongside AGT-managed MCP resources, harness agents can still use MCP servers configured directly in the harness itself.
 
 ## How to use it
 
@@ -121,4 +121,4 @@ Environment variables are read when agt connects, from the environment of the We
 
 - [Agent](./agent.md): attaching servers
 - [Permissions](./permissions.md): approval of each call
-- [Harness](./harness.md): harness agents, which use their own MCP configuration
+- [Harness](./harness.md): harness agents, which can use mounted MCP via AGT's bridge alongside their own MCP configuration

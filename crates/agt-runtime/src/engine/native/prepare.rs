@@ -161,7 +161,13 @@ fn framework_service(
             .with_discussion(runtime.discussion.clone())
             .with_run(Some(record.id.clone()))
             .with_resource_management(resource_management)
-            .with_skill_agent(Some(agent.name.clone()))
+            .with_mounted_skills(
+                agent
+                    .definition
+                    .as_ref()
+                    .map(|d| d.skills.clone())
+                    .unwrap_or_default(),
+            )
             .with_mcp_probe(true),
     ))
 }

@@ -6,6 +6,7 @@ use agt_service::ToolService;
 pub(super) struct ToolState {
     pub(super) failures: u32,
     pub(super) awaiting: bool,
+    pub(super) stopped: Option<RuntimeError>,
     mcp_seq: u64,
 }
 pub(super) struct ToolBridge<'a> {
@@ -22,7 +23,33 @@ pub(super) struct ToolBridge<'a> {
     pub(super) state: ToolState,
 }
 impl ToolBridge<'_> {
+    fn record_stop(&mut self, err: anyhow::Error) -> anyhow::Error {
+        if let Some(runtime) = err.downcast_ref::<RuntimeError>()
+            && matches!(runtime, RuntimeError::Canceled | RuntimeError::Stopped(_))
+        {
+            self.state.stopped.get_or_insert_with(|| match runtime {
+                RuntimeError::Stopped(code) => RuntimeError::Stopped(*code),
+                _ => RuntimeError::Canceled,
+            });
+        }
+        err
+    }
+    fn check_active(&mut self) -> anyhow::Result<()> {
+        if let Some(stopped) = &self.state.stopped {
+            return Err(match stopped {
+                RuntimeError::Stopped(code) => RuntimeError::Stopped(*code),
+                _ => RuntimeError::Canceled,
+            }
+            .into());
+        }
+        if let Err(err) = (self.check)() {
+            let err = self.record_stop(err.into());
+            return Err(err);
+        }
+        Ok(())
+    }
     pub(super) fn call(&mut self, name: &str, args: Value) -> anyhow::Result<Value> {
+        self.check_active()?;
         if self.mcps.as_ref().is_some_and(|m| m.contains(name)) {
             return self.call_mcp(name, args);
         }
@@ -37,7 +64,6 @@ impl ToolBridge<'_> {
         self.after_tool_call(name, tool_call, result, diagnostic)
     }
     fn call_mcp(&mut self, alias: &str, args: Value) -> anyhow::Result<Value> {
-        (self.check)()?;
         if self.state.awaiting {
             anyhow::bail!("Wait registered. End this turn now; do not call further tools.");
         }
@@ -60,7 +86,7 @@ impl ToolBridge<'_> {
         if let Err(err) = validation {
             let tool_call = self.store.start_call(tool_record)?;
             let output = json!({"error": err});
-            return self.after_tool_call(alias, tool_call, Ok(output), None);
+            return self.after_tool_call_mcp(alias, tool_call, Ok(output), Some(err), None);
         }
         let read_only = self.mcps.as_ref().unwrap().is_read_only(alias);
         if !read_only {
@@ -69,7 +95,7 @@ impl ToolBridge<'_> {
                 .as_mut()
                 .ok_or_else(|| anyhow::anyhow!("permission loop unavailable for MCP call"))?;
             let scope = crate::approval::Scope::new(self.audit_record, self.task);
-            let (allowed, _) = permissions.authorize(
+            let auth = permissions.authorize(
                 crate::permission::Request {
                     scope: &scope,
                     call: &call_id,
@@ -80,12 +106,31 @@ impl ToolBridge<'_> {
                 },
                 self.token,
                 self.check,
-            )?;
+            );
+            let (allowed, _) = match auth {
+                Ok(value) => value,
+                Err(err) => {
+                    let err = self.record_stop(err.into());
+                    let tool_call = self.store.start_call(tool_record)?;
+                    let runtime = match err.downcast_ref::<RuntimeError>() {
+                        Some(RuntimeError::Stopped(code)) => RuntimeError::Stopped(*code),
+                        Some(RuntimeError::Canceled) => RuntimeError::Canceled,
+                        _ => error(err),
+                    };
+                    return self.after_tool_call_mcp(alias, tool_call, Err(runtime), None, None);
+                }
+            };
             if !allowed {
-                return Ok(json!({
-                    "is_error": true,
-                    "content": ["Permission denied. This tool was not executed. Do not repeat the same request without new authorization."],
-                }));
+                let tool_call = self.store.start_call(tool_record)?;
+                self.store.save_tool_detail(
+                    &tool_call.run_id,
+                    &format!("call:{}", tool_call.id),
+                    &[("arguments", &args)],
+                )?;
+                let denial = RuntimeError::Tool(
+                    "Permission denied. This tool was not executed. Do not repeat the same request without new authorization.".into(),
+                );
+                return self.after_tool_call_mcp(alias, tool_call, Err(denial), None, None);
             }
         }
         let tool_call = self.store.start_call(tool_record)?;
@@ -96,7 +141,76 @@ impl ToolBridge<'_> {
         )?;
         let result = self.mcps.as_mut().unwrap().call(alias, args, self.token);
         let diagnostic = result.as_ref().err().and_then(RuntimeError::diagnostic);
-        self.after_tool_call(alias, tool_call, result, diagnostic)
+        if let Err(RuntimeError::Canceled) = &result {
+            self.state.stopped.get_or_insert(RuntimeError::Canceled);
+        } else if let Err(RuntimeError::Stopped(code)) = &result {
+            self.state
+                .stopped
+                .get_or_insert(RuntimeError::Stopped(*code));
+        }
+        let business_error = result
+            .as_ref()
+            .ok()
+            .filter(|v| v["is_error"] == true)
+            .map(|_| {
+                json!({
+                    "code": "mcp_tool_error",
+                    "message": "External MCP tool reported an error; inspect its result before retrying."
+                })
+            });
+        self.after_tool_call_mcp(alias, tool_call, result, business_error, diagnostic)
+    }
+    fn after_tool_call_mcp(
+        &mut self,
+        _name: &str,
+        mut tool_call: crate::CallRecord,
+        result: Result<Value>,
+        logical_error: Option<Value>,
+        diagnostic: Option<String>,
+    ) -> anyhow::Result<Value> {
+        let has_logical_error = logical_error.is_some();
+        let failed = result.is_err() || has_logical_error;
+        let state = if matches!(
+            result,
+            Err(RuntimeError::Canceled | RuntimeError::Stopped(_))
+        ) {
+            self.state.failures += 1;
+            crate::CallState::Canceled
+        } else if failed {
+            self.state.failures += 1;
+            crate::CallState::Failed
+        } else {
+            crate::CallState::Succeeded
+        };
+        if let Ok(value) = &result
+            && !has_logical_error
+        {
+            tool_call.summarize_result(value);
+        }
+        let error_value = result
+            .as_ref()
+            .err()
+            .map(crate::audit::runtime_error)
+            .or(logical_error);
+        tool_call.finish(state, error_value);
+        let output = match &result {
+            Ok(value) => value.clone(),
+            Err(error) => crate::audit::runtime_error(error),
+        };
+        let diagnostic = diagnostic.map(Value::String);
+        let mut fields = vec![("output", &output)];
+        fields.extend(diagnostic.as_ref().map(|d| ("diagnostic", d)));
+        self.store.save_tool_detail(
+            &tool_call.run_id,
+            &format!("call:{}", tool_call.id),
+            &fields,
+        )?;
+        self.store.finish_call(&tool_call)?;
+        match result {
+            Ok(value) if has_logical_error => Err(anyhow::anyhow!("{value}")),
+            Ok(value) => Ok(value),
+            Err(err) => Err(err.into()),
+        }
     }
     fn prepare_tool_call<'a>(
         &self,
