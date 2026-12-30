@@ -88,7 +88,7 @@ impl PreparedHarness {
         };
         let service = actor
             .map(|a| {
-                ToolService::open(home, a.clone()).map(|s| {
+                ToolService::open(home, a.clone()).and_then(|s| {
                     let s = s.with_harness_control(Box::new(
                         crate::SessionControl::new(home, a.clone()).with_task(task.cloned()),
                     ));
@@ -107,10 +107,10 @@ impl PreparedHarness {
                     } else {
                         s
                     };
-                    s.with_resource_management(resource_management)
-                        .with_mounted_skills(agent.skills.clone())
+                    Ok(s.with_resource_management(resource_management)
+                        .with_mounted_skills(agent.skills.clone())?
                         .with_discussion(discussion.map(str::to_owned))
-                        .with_run(Some(record.id.clone()))
+                        .with_run(Some(record.id.clone())))
                 })
             })
             .transpose()
@@ -212,8 +212,10 @@ impl PreparedHarness {
             config_instructions,
             tools,
             mcps,
+            service,
             ..
         } = self;
+        let skill_digest = service.as_ref().map(ToolService::skill_snapshot_digest);
         let wt_key = worktree.map(|w| json!([w.repo, w.path, w.branch]));
         let mut sorted_tools: Vec<_> = tools.iter().map(|t| (&t.name, &t.input_schema)).collect();
         sorted_tools.sort_by(|a, b| a.0.cmp(b.0));
@@ -230,6 +232,7 @@ impl PreparedHarness {
             "instructions": config_instructions,
             "tools": sorted_tools,
             "mcps": sorted_mcps,
+            "skill_digest": skill_digest,
         }))?))
     }
     pub(super) fn fingerprint(
@@ -270,14 +273,16 @@ impl PreparedHarness {
                 "engine session or configuration changed since suspension; inspect before new work",
             ));
         }
-        if let Some(saved_static) = static_config_fingerprint {
-            let current_static =
-                self.static_fingerprint(&session.config, session.worktree.as_ref())?;
-            if saved_static != current_static {
-                return Err(error(
-                    "engine session or configuration changed since suspension; inspect before new work",
-                ));
-            }
+        let Some(saved_static) = static_config_fingerprint else {
+            return Err(error(
+                "checkpoint predates static MCP configuration verification; inspect before new work",
+            ));
+        };
+        let current_static = self.static_fingerprint(&session.config, session.worktree.as_ref())?;
+        if saved_static != current_static {
+            return Err(error(
+                "engine session or configuration changed since suspension; inspect before new work",
+            ));
         }
         Ok(())
     }

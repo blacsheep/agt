@@ -2461,7 +2461,7 @@ fn harness_mcp_approval_cancel_stops_run() {
 #[test]
 fn harness_mcp_late_approval_after_timeout_does_not_execute() {
     let (home, _, _) = external_fixture();
-    // Short harness timeout so an approval arriving after 1.5s must not execute the MCP call.
+    // Minimum valid harness timeout (10s); an approval arriving at 10.5s must not execute the MCP call.
     let hs = agt_harness::HarnessStore::new(home.path());
     let mut cfg = hs
         .read_in(&agt_core::CategoryName::default(), "local")
@@ -2470,13 +2470,37 @@ fn harness_mcp_late_approval_after_timeout_does_not_execute() {
     cfg.timeout_seconds = 10;
     hs.write_in(&agt_core::CategoryName::default(), "local", &cfg, false)
         .unwrap();
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp.py");
+    let call_sentinel = home.path().join("mcp-tool-called");
+    let server = home.path().join("sentinel_mcp.py");
+    std::fs::write(
+        &server,
+        format!(
+            r#"import json, pathlib, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    m, rid = req.get("method"), req.get("id")
+    if m == "initialize":
+        resp = {{"jsonrpc":"2.0","id":rid,"result":{{"protocolVersion":"2025-06-18","capabilities":{{"tools":{{}}}},"serverInfo":{{"name":"helper","version":"0.1"}}}}}}
+    elif m == "tools/list":
+        resp = {{"jsonrpc":"2.0","id":rid,"result":{{"tools":[{{"name":"读取/a__b","description":"test","inputSchema":{{"type":"object","properties":{{"query":{{"type":"string"}}}},"required":["query"]}}}}]}}}}
+    elif m == "tools/call":
+        pathlib.Path({:?}).write_text("called")
+        resp = {{"jsonrpc":"2.0","id":rid,"result":{{"content":[{{"type":"text","text":"pong"}}],"isError":False}}}}
+    else:
+        continue
+    sys.stdout.write(json.dumps(resp) + "\n")
+    sys.stdout.flush()
+"#,
+            call_sentinel.to_string_lossy().to_string()
+        ),
+    )
+    .unwrap();
     let doc = agt_mcp::McpDocument::stdio(
         "helper",
         "python3",
-        vec![fixture.to_string_lossy().into_owned()],
-        [("AGT_AUDIT_TEST_MODE".into(), "tool_error".into())],
-        fixture.parent().unwrap(),
+        vec![server.to_string_lossy().into_owned()],
+        [],
+        home.path(),
     )
     .unwrap();
     agt_mcp::McpStore::new(home.path()).add(doc).unwrap();
@@ -2506,6 +2530,10 @@ fn harness_mcp_late_approval_after_timeout_does_not_execute() {
         .run(RunRequest::new("a", "TOOL"), &CancellationToken::new())
         .unwrap();
     human.join().unwrap();
+    assert!(
+        !call_sentinel.exists(),
+        "MCP server must not receive tools/call after harness timeout"
+    );
     assert_ne!(run.state, RunState::Completed);
     assert_eq!(
         run.termination.as_ref().map(|t| t.code),

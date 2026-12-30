@@ -9,6 +9,7 @@ pub(super) fn execution_fingerprint(
     root: bool,
     permissions: &crate::permission::PermissionLoop,
     schemas: &[Value],
+    skill_digest: Option<&str>,
 ) -> Result<String> {
     let snapshot = if root {
         agents
@@ -32,7 +33,11 @@ pub(super) fn execution_fingerprint(
         permissions.config(),
         permissions.reviewer_fingerprint(),
     ))?));
-    Ok(fingerprint(&serde_json::to_vec(&(base, schemas))?))
+    Ok(fingerprint(&serde_json::to_vec(&(
+        base,
+        schemas,
+        skill_digest,
+    ))?))
 }
 
 impl NativeRun<'_, '_> {
@@ -80,25 +85,47 @@ impl NativeRun<'_, '_> {
         ))?;
         let result = self.prepare_capabilities();
         let notice = match result {
-            Ok((agent, tools, fingerprint)) => {
-                self.record.config_fingerprint = Some(fingerprint.clone());
-                self.runtime.store.save(self.record)?;
-                self.transcript.messages[0] = super::system_message(&agent, &self.record.request);
+            Ok((agent, tools, _)) => {
                 if let Some(framework) = &mut self.framework
                     && let Some(definition) = &agent.definition
-                {
-                    framework
+                    && let Err(e) = framework
                         .service
-                        .set_mounted_skills(definition.skills.clone());
+                        .load_mounted_skills(definition.skills.clone())
+                {
+                    let error = json!({"code":"configuration_error","message":e.to_string()});
+                    audit.finish(CallState::Failed, Some(error.clone()));
+                    json!({"state":"failed","error":error,
+                        "message":"Configuration was saved, but capability loading failed. This Run retains its previous tools and Skills. Do not assume the new capability is available; correct the configuration before retrying."})
+                } else {
+                    let schemas = tools
+                        .as_ref()
+                        .map(|t| t.schemas.as_slice())
+                        .unwrap_or(&self.tools.schemas);
+                    let skill_digest = self
+                        .framework
+                        .as_ref()
+                        .map(|f| f.service.skill_snapshot_digest());
+                    let fingerprint = execution_fingerprint(
+                        &agent,
+                        self.agents,
+                        self.record.parent_run_id.is_none(),
+                        &self.permissions,
+                        schemas,
+                        skill_digest.as_deref(),
+                    )?;
+                    self.record.config_fingerprint = Some(fingerprint.clone());
+                    self.runtime.store.save(self.record)?;
+                    self.transcript.messages[0] =
+                        super::system_message(&agent, &self.record.request);
+                    self.agent = agent;
+                    if let Some(tools) = tools {
+                        self.tools = tools; // Close the old session only after the candidate is ready.
+                    }
+                    self.usage.observe(None, 0);
+                    audit.finish(CallState::Succeeded, None);
+                    json!({"state":"applied","config_fingerprint":fingerprint,
+                        "message":"MCP and Skill capabilities are loaded for this Run. Use the tools in the next request; other configuration changes apply to new Runs."})
                 }
-                self.agent = agent;
-                if let Some(tools) = tools {
-                    self.tools = tools; // Close the old session only after the candidate is ready.
-                }
-                self.usage.observe(None, 0);
-                audit.finish(CallState::Succeeded, None);
-                json!({"state":"applied","config_fingerprint":fingerprint,
-                    "message":"MCP and Skill capabilities are loaded for this Run. Use the tools in the next request; other configuration changes apply to new Runs."})
             }
             Err(error @ (RuntimeError::Canceled | RuntimeError::Stopped(_))) => {
                 audit.finish(CallState::Canceled, Some(runtime_error(&error)));
@@ -141,12 +168,17 @@ impl NativeRun<'_, '_> {
                 == self.agent.definition.as_ref().unwrap().mcps
         {
             // Skill-only changes must not restart stateful MCP servers.
+            let skill_digest = self
+                .framework
+                .as_ref()
+                .map(|f| f.service.skill_snapshot_digest());
             let fingerprint = execution_fingerprint(
                 &agent,
                 self.agents,
                 self.record.parent_run_id.is_none(),
                 &self.permissions,
                 &self.tools.schemas,
+                skill_digest.as_deref(),
             )?;
             check_canceled(self.cancellation)?;
             self.runtime.check_schedule()?;
@@ -174,12 +206,17 @@ impl NativeRun<'_, '_> {
             return Err(RuntimeError::Tool("more than 128 tools attached".into()));
         }
         tools.compile_schemas()?;
+        let skill_digest = self
+            .framework
+            .as_ref()
+            .map(|f| f.service.skill_snapshot_digest());
         let fingerprint = execution_fingerprint(
             &agent,
             self.agents,
             self.record.parent_run_id.is_none(),
             &self.permissions,
             &tools.schemas,
+            skill_digest.as_deref(),
         )?;
         check_canceled(self.cancellation)?;
         self.runtime.check_schedule()?;

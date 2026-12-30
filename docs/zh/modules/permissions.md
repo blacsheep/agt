@@ -47,7 +47,7 @@ agt permission decide <id> --expected-revision 1 --decision '"allow"' --reason '
 
 | 键 | 默认值 | 含义 |
 | --- | --- | --- |
-| `permissions.mode` | `model_review` | Native 工具调用的 `model_review`、`manual` 或 `auto_allow` |
+| `permissions.mode` | `model_review` | Native 工具调用以及代理进 Harness 的挂载 AGT MCP 调用的 `model_review`、`manual` 或 `auto_allow` |
 | `permissions.reviewer_model` | `null` | 一个 Model 资源引用。未设置时，`model_review` 会把每次调用交给人。 |
 | `permissions.review_timeout_seconds` | `30` | 审核模型的时限，1 到 120。超时后调用交给人。 |
 | `permissions.request_timeout_seconds` | `600` | Native 调用等待任何决定的时长。超时后取消执行。 |

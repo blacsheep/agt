@@ -14,26 +14,46 @@ struct SkillSnapshot {
     description: String,
     content: String,
     files: Vec<String>,
-    file_contents: std::collections::BTreeMap<String, String>,
+    /// `Ok(text)` for UTF-8 files within limits, `Err(reason)` for unsupported/binary/oversized files.
+    file_contents: std::collections::BTreeMap<String, std::result::Result<String, String>>,
 }
 
 fn snapshot_skills(
     home: &Path,
     skills: &[agt_core::ResourceRef],
-) -> std::collections::BTreeMap<String, SkillSnapshot> {
+) -> Result<std::collections::BTreeMap<String, SkillSnapshot>> {
     let store = agt_skill::SkillStore::new(home);
     let mut snapshots = std::collections::BTreeMap::new();
     for skill_ref in skills {
         let category = skill_ref.category();
         let package = skill_ref.package();
-        let Ok(doc) = store.read_document_summary_in(category, package) else {
-            continue;
-        };
-        let files = store.list_files_in(category, package).unwrap_or_default();
+        let meta = store.read_metadata_in(category, package)?;
+        if meta.metadata.allowed_tools.is_some() {
+            bail!("skill allowed-tools enforcement is not supported yet");
+        }
+        let doc = store.read_document_summary_in(category, package)?;
+        let files = store.list_files_in(category, package)?;
         let mut file_contents = std::collections::BTreeMap::new();
         for file in &files {
-            if let Ok(text) = store.read_file_in(category, package, file) {
-                file_contents.insert(file.clone(), text);
+            match store.read_file_in(category, package, file) {
+                Ok(text) => {
+                    file_contents.insert(file.clone(), Ok(text));
+                }
+                Err(
+                    err @ (agt_skill::SkillError::LimitExceeded { .. }
+                    | agt_skill::SkillError::UnsupportedFileType { .. }),
+                ) => {
+                    file_contents.insert(file.clone(), Err(err.to_string()));
+                }
+                Err(agt_skill::SkillError::Io { ref source, .. })
+                    if source.kind() == std::io::ErrorKind::InvalidData =>
+                {
+                    file_contents.insert(
+                        file.clone(),
+                        Err("Supporting file is not valid UTF-8.".to_owned()),
+                    );
+                }
+                Err(err) => return Err(err.into()),
             }
         }
         let key = format!("{category}/{package}");
@@ -49,33 +69,56 @@ fn snapshot_skills(
             },
         );
     }
-    snapshots
+    Ok(snapshots)
 }
 
-fn paginate_chars(
+fn paginate_json_bytes(
     text: &str,
     offset: Option<usize>,
     limit: Option<usize>,
-    cap: Option<usize>,
-) -> Result<(String, usize, usize, Option<usize>, bool)> {
+    max_bytes: Option<usize>,
+    mut render: impl FnMut(&str, usize, usize, Option<usize>, bool) -> Value,
+) -> Result<Value> {
     if limit == Some(0) {
         return Err(ToolError::new("invalid_arguments", "limit must be at least 1.").into());
     }
-    let total_chars = text.chars().count();
+    let chars: Vec<char> = text.chars().collect();
+    let total_chars = chars.len();
     let start = offset.unwrap_or(0).min(total_chars);
-    let effective = match (limit, cap) {
-        (Some(l), Some(c)) => Some(l.min(c)),
-        (Some(l), None) => Some(l),
-        (None, c) => c,
+    let max_chars = limit
+        .map(|l| l.min(total_chars.saturating_sub(start)))
+        .unwrap_or(total_chars.saturating_sub(start));
+    let mut build = |take: usize| -> Value {
+        let end = start + take;
+        let slice: String = chars[start..end].iter().collect();
+        let truncated = end < total_chars;
+        let next_offset = truncated.then_some(end);
+        render(&slice, start, total_chars, next_offset, truncated)
     };
-    let slice: String = match effective {
-        Some(max) => text.chars().skip(start).take(max).collect(),
-        None => text.chars().skip(start).collect(),
+    let Some(budget) = max_bytes else {
+        return Ok(build(max_chars));
     };
-    let returned = slice.chars().count();
-    let truncated = start + returned < total_chars;
-    let next_offset = truncated.then_some(start + returned);
-    Ok((slice, total_chars, start, next_offset, truncated))
+    let full = build(max_chars);
+    if serde_json::to_string(&full)?.len() <= budget {
+        return Ok(full);
+    }
+    // Binary search the largest UTF-8 character slice whose serialized JSON fits inside `budget`.
+    let mut lo = 0usize;
+    let mut hi = max_chars;
+    let mut best = None;
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        let candidate = build(mid);
+        if serde_json::to_string(&candidate)?.len() <= budget {
+            best = Some(candidate);
+            lo = mid + 1;
+        } else if mid == 0 {
+            break;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    Ok(best.unwrap_or_else(|| build(0)))
 }
 
 /// Application operations shared by CLI, stdio MCP and hosted agent tools.
@@ -87,7 +130,7 @@ pub struct ToolService {
     /// Frozen snapshot of the skills mounted on the running Agent (`None` outside hosted runs).
     mounted_skills: Option<Vec<agt_core::ResourceRef>>,
     skill_snapshots: std::collections::BTreeMap<String, SkillSnapshot>,
-    skill_page_chars: Option<usize>,
+    skill_page_bytes: Option<usize>,
     harness: Option<Box<dyn crate::HarnessControl>>,
     execution: Option<Box<dyn crate::ExecutionControl>>,
     work: Option<Box<dyn crate::WorkControl>>,
@@ -101,7 +144,7 @@ impl ToolService {
             resource_management: false,
             mounted_skills: None,
             skill_snapshots: std::collections::BTreeMap::new(),
-            skill_page_chars: None,
+            skill_page_bytes: None,
             harness: None,
             execution: None,
             work: None,
@@ -238,23 +281,44 @@ impl ToolService {
         self.resource_management = enabled;
         self
     }
-    /// Cap `skill_read` / `skill_file` page size in characters so engines with output truncation
-    /// return clean paginated slices instead of dropping middle instructions.
-    pub fn with_skill_page_chars(mut self, chars: usize) -> Self {
-        self.skill_page_chars = Some(chars.max(1));
+    /// Cap serialized `skill_read` / `skill_file` JSON response size in UTF-8 bytes so engines
+    /// with output truncation return clean paginated JSON instead of dropping middle instructions.
+    pub fn with_skill_page_bytes(mut self, bytes: usize) -> Self {
+        self.skill_page_bytes = Some(bytes.max(128));
         self
     }
-    /// Scope `skill_read` and `skill_file` to a frozen snapshot of the skills mounted on this Agent.
-    /// Neither references nor bodies are re-read from disk, so failed capability refreshes keep the previous grant and content.
-    pub fn with_mounted_skills(mut self, skills: Vec<agt_core::ResourceRef>) -> Self {
-        self.skill_snapshots = snapshot_skills(&self.home, &skills);
+    /// Scope `skill_read` and `skill_file` to a frozen, validated snapshot of mounted skills.
+    pub fn with_mounted_skills(mut self, skills: Vec<agt_core::ResourceRef>) -> Result<Self> {
+        let snapshots = snapshot_skills(&self.home, &skills)?;
+        self.skill_snapshots = snapshots;
         self.mounted_skills = Some(skills);
-        self
+        Ok(self)
     }
-    /// Replace the mounted-skills snapshot after a successful capability refresh.
-    pub fn set_mounted_skills(&mut self, skills: Vec<agt_core::ResourceRef>) {
-        self.skill_snapshots = snapshot_skills(&self.home, &skills);
+    /// Atomically replace the mounted-skills snapshot; leaves the previous snapshot intact on error.
+    pub fn load_mounted_skills(&mut self, skills: Vec<agt_core::ResourceRef>) -> Result<()> {
+        let snapshots = snapshot_skills(&self.home, &skills)?;
+        self.skill_snapshots = snapshots;
         self.mounted_skills = Some(skills);
+        Ok(())
+    }
+    /// Deterministic SHA-256 digest of the frozen skill snapshots (contents and file listings).
+    pub fn skill_snapshot_digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        for (key, snap) in &self.skill_snapshots {
+            let entry = serde_json::to_vec(&(
+                key,
+                &snap.name,
+                &snap.description,
+                &snap.content,
+                &snap.files,
+                &snap.file_contents,
+            ))
+            .expect("serializable skill snapshot");
+            hasher.update((entry.len() as u64).to_be_bytes());
+            hasher.update(&entry);
+        }
+        format!("{:x}", hasher.finalize())
     }
     fn resolve_mounted_skill(&self, raw: &str) -> Result<&SkillSnapshot> {
         let (category, name) = crate::resources::resource_ref("skill", raw)?;
@@ -391,40 +455,85 @@ impl ToolService {
             "skill_read" => {
                 let d: SkillRead = serde_json::from_value(args)?;
                 let snap = self.resolve_mounted_skill(&d.reference)?;
-                let (content, total_chars, offset, next_offset, truncated) =
-                    paginate_chars(&snap.content, d.offset, d.limit, self.skill_page_chars)?;
-                json!({
-                    "reference": snap.reference,
-                    "name": snap.name,
-                    "description": snap.description,
-                    "content": content,
-                    "files": snap.files,
-                    "offset": offset,
-                    "total_chars": total_chars,
-                    "truncated": truncated,
-                    "next_offset": next_offset,
-                })
+                let mut include_files = d.offset.unwrap_or(0) == 0;
+                if include_files && let Some(budget) = self.skill_page_bytes {
+                    let probe = json!({
+                        "reference": snap.reference,
+                        "name": snap.name,
+                        "description": snap.description,
+                        "content": "",
+                        "files": snap.files,
+                        "offset": 0,
+                        "total_chars": snap.content.chars().count(),
+                        "truncated": true,
+                        "next_offset": 0,
+                    });
+                    if serde_json::to_string(&probe)?.len() >= budget {
+                        include_files = false;
+                    }
+                }
+                paginate_json_bytes(
+                    &snap.content,
+                    d.offset,
+                    d.limit,
+                    self.skill_page_bytes,
+                    |content, offset, total_chars, next_offset, truncated| {
+                        let mut value = json!({
+                            "reference": snap.reference,
+                            "name": snap.name,
+                            "description": snap.description,
+                            "content": content,
+                            "offset": offset,
+                            "total_chars": total_chars,
+                            "truncated": truncated,
+                            "next_offset": next_offset,
+                        });
+                        if include_files {
+                            value["files"] = json!(snap.files);
+                        } else if offset == 0 && !snap.files.is_empty() {
+                            value["files_omitted"] = json!(true);
+                        }
+                        value
+                    },
+                )?
             }
             "skill_file" => {
                 let d: SkillFile = serde_json::from_value(args)?;
                 let snap = self.resolve_mounted_skill(&d.reference)?;
-                let raw = snap.file_contents.get(&d.path).ok_or_else(|| {
-                    ToolError::new(
-                        "not_found",
-                        "Supporting UTF-8 file not found in mounted skill snapshot.",
-                    )
-                })?;
-                let (content, total_chars, offset, next_offset, truncated) =
-                    paginate_chars(raw, d.offset, d.limit, self.skill_page_chars)?;
-                json!({
-                    "reference": snap.reference,
-                    "path": d.path,
-                    "content": content,
-                    "offset": offset,
-                    "total_chars": total_chars,
-                    "truncated": truncated,
-                    "next_offset": next_offset,
-                })
+                let raw = match snap.file_contents.get(&d.path) {
+                    Some(Ok(text)) => text,
+                    Some(Err(_)) => {
+                        return Err(ToolError::new(
+                            "unsupported_file",
+                            "Supporting file is not valid UTF-8 or exceeds size limit.",
+                        )
+                        .into());
+                    }
+                    None => {
+                        return Err(ToolError::new(
+                            "not_found",
+                            "Supporting file not found in mounted skill snapshot.",
+                        )
+                        .into());
+                    }
+                };
+                paginate_json_bytes(
+                    raw,
+                    d.offset,
+                    d.limit,
+                    self.skill_page_bytes,
+                    |content, offset, total_chars, next_offset, truncated| {
+                        json!({
+                            "reference": snap.reference,
+                            "path": d.path,
+                            "content": content,
+                            "offset": offset,
+                            "total_chars": total_chars,
+                            "truncated": truncated,
+                            "next_offset": next_offset,
+                        })
+                    },
+                )?
             }
             "resource_write" => {
                 self.require_resource_management()?;
@@ -1530,7 +1639,8 @@ mod tests {
 
         let service = ToolService::open(home.path(), actor)
             .unwrap()
-            .with_mounted_skills(agent.skills.clone());
+            .with_mounted_skills(agent.skills.clone())
+            .unwrap();
         let read = service
             .call("skill_read", json!({"reference": "alpha"}))
             .unwrap();

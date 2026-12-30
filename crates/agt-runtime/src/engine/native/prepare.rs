@@ -41,13 +41,17 @@ impl<'run, 'host> NativeRun<'run, 'host> {
             return Err(RuntimeError::Tool("more than 128 tools attached".into()));
         }
         tools.compile_schemas()?;
-        // The discovered schemas are also part of the execution snapshot.
+        // The discovered schemas and frozen skill contents are also part of the execution snapshot.
+        let skill_digest = framework
+            .as_ref()
+            .map(|f| f.service.skill_snapshot_digest());
         record.config_fingerprint = Some(refresh::execution_fingerprint(
             agent,
             agents,
             record.parent_run_id.is_none(),
             &permissions,
             &tools.schemas,
+            skill_digest.as_deref(),
         )?);
         runtime.store.save(record)?;
         let transcript = match restore_checkpoint(runtime, record)? {
@@ -157,14 +161,14 @@ fn framework_service(
         ));
     }
     let output_tokens = (crate::context::input_budget(agent) / 16).max(128);
-    // Reserve space for the JSON envelope and worst-case 3-byte CJK UTF-8 characters.
-    let skill_page_chars = (output_tokens * 4).saturating_sub(512).div_ceil(3).max(256);
+    // Match `context::truncate_output` exactly (UTF-8 bytes / 4 token estimate).
+    let skill_page_bytes = output_tokens * 4;
     Ok(Some(
         service
             .with_discussion(runtime.discussion.clone())
             .with_run(Some(record.id.clone()))
             .with_resource_management(resource_management)
-            .with_skill_page_chars(skill_page_chars)
+            .with_skill_page_bytes(skill_page_bytes)
             .with_mounted_skills(
                 agent
                     .definition
@@ -172,6 +176,9 @@ fn framework_service(
                     .map(|d| d.skills.clone())
                     .unwrap_or_default(),
             )
+            .map_err(|e| {
+                RuntimeError::Configuration(crate::Reason::because("skill snapshot failed", e))
+            })?
             .with_mcp_probe(true),
     ))
 }

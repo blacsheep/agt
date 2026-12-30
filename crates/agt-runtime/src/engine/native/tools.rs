@@ -135,12 +135,17 @@ impl NativeRun<'_, '_> {
         if policy_changed {
             // The fingerprint records the policy actually applied, so resume checks
             // compare against what this Run used.
+            let skill_digest = self
+                .framework
+                .as_ref()
+                .map(|f| f.service.skill_snapshot_digest());
             self.record.config_fingerprint = Some(super::refresh::execution_fingerprint(
                 &self.agent,
                 self.agents,
                 self.record.parent_run_id.is_none(),
                 &self.permissions,
                 &self.tools.schemas,
+                skill_digest.as_deref(),
             )?);
             self.runtime.store.save(self.record)?;
         }

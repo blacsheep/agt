@@ -2037,51 +2037,72 @@ fn native_long_skill_reads_middle_via_pagination() {
     let skill = store
         .create(agt_skill::SkillCreateOptions::new("long", "Long skill.").unwrap())
         .unwrap();
-    let pad = "a".repeat(9000);
+    let dir = skill.path.parent().unwrap().join("references");
+    std::fs::create_dir_all(&dir).unwrap();
+    for i in 0..40 {
+        std::fs::write(dir.join(format!("guide-{i:02}.md")), format!("ref {i}\n")).unwrap();
+    }
+    // Use 4-byte Unicode characters and JSON-escaped newlines to stress byte-exact pagination.
+    let pad = "😀\n".repeat(1200);
     std::fs::write(
         &skill.path,
-        format!("---\nname: long\ndescription: Long skill.\n---\n{pad}\nMIDDLE-MARKER\n{pad}\n"),
+        format!("---\nname: long\ndescription: Long skill.\n---\n{pad}MIDDLE-MARKER\n{pad}"),
     )
     .unwrap();
     AgentStore::new(home.path()).add_skill("a", "long").unwrap();
-    // Run page 1 first, then fetch page 2 using an offset derived from the default page size.
-    let im = agt_im::ImStore::open(home.path().join("im/im.db")).unwrap();
-    im.create_principal(agt_im::PrincipalInput {
-        id: agt_im::PrincipalId::new("user"),
-        kind: agt_im::PrincipalKind::User,
-        display_name: "User".into(),
-        metadata: json!({}),
-    })
-    .unwrap();
-    let service = agt_service::ToolService::open(
-        home.path(),
-        agt_service::Actor {
-            principal: agt_im::PrincipalId::new("user"),
-            role: agt_service::Role::Manager,
-            automated_depth: None,
-        },
-    )
-    .unwrap()
-    .with_skill_page_chars(2560)
-    .with_mounted_skills(vec![agt_core::ResourceRef::persisted(
-        "long".parse().unwrap(),
-    )]);
+    ModelStore::new(home.path())
+        .update(
+            "fast",
+            agt_model::ModelConfigUpdate {
+                context_window: Some(8192),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    // Step through the real Native Runtime loop so `context::truncate_output` runs on every page.
+    let mut runtime_pages = Vec::new();
     let mut offset = 0usize;
-    let mut collected = String::new();
-    let mut pages = 0usize;
-    loop {
-        let page = service
-            .call("skill_read", json!({"reference": "long", "offset": offset}))
+    for _ in 0..20 {
+        let mut model = Script::new(vec![
+            (
+                "default/a",
+                calls(vec![call(
+                    "read",
+                    "framework_skill_read",
+                    json!({"reference": "long", "offset": offset}),
+                )]),
+            ),
+            ("default/a", text("done")),
+        ]);
+        let mut req = request();
+        req.request_key = format!("page-{offset}");
+        let run = Runtime::open(home.path(), &mut model, &DefaultMcpClientFactory)
+            .unwrap()
+            .run(req, &CancellationToken::new())
             .unwrap();
-        collected.push_str(page["content"].as_str().unwrap());
-        pages += 1;
+        assert_eq!(run.state, RunState::Completed);
+        let raw_tool_msg = model.seen[1]
+            .1
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "tool")
+            .unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            !raw_tool_msg.contains("Tool output truncated for context"),
+            "output hit generic truncation: {raw_tool_msg}"
+        );
+        let page: Value = serde_json::from_str(&raw_tool_msg).unwrap();
+        runtime_pages.push(page["content"].as_str().unwrap().to_owned());
         if page["truncated"] == true {
             offset = page["next_offset"].as_u64().unwrap() as usize;
         } else {
             break;
         }
-        assert!(pages < 20, "pagination did not terminate");
     }
-    assert!(pages > 1, "expected multiple pages");
+    let collected = runtime_pages.concat();
+    assert!(runtime_pages.len() > 1, "expected multiple pages");
     assert!(collected.contains("MIDDLE-MARKER"));
 }

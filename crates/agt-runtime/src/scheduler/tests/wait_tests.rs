@@ -809,6 +809,17 @@ fn run_codex_wait(with_mcp: bool) {
 #[cfg(unix)]
 #[test]
 fn codex_wait_rejects_modified_mcp_command_before_spawning() {
+    run_codex_wait_static_guard(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_wait_rejects_legacy_checkpoint_before_spawning() {
+    run_codex_wait_static_guard(true);
+}
+
+#[cfg(unix)]
+fn run_codex_wait_static_guard(strip_static_fp: bool) {
     let (home, user, chat) = external_fixture();
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp.py");
     let doc = agt_mcp::McpDocument::stdio(
@@ -908,6 +919,30 @@ fn codex_wait_rejects_modified_mcp_command_before_spawning() {
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if strip_static_fp {
+        let previous = ledger.get(parent).unwrap().resume_from.unwrap();
+        let store = crate::RunStore::open(home.path()).unwrap();
+        let raw: String = store
+            .connection
+            .query_row(
+                "SELECT checkpoint FROM run_checkpoints WHERE run_id=?1",
+                [&previous],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let mut value: Value = serde_json::from_str(&raw).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("static_config_fingerprint");
+        store
+            .connection
+            .execute(
+                "UPDATE run_checkpoints SET checkpoint=?2 WHERE run_id=?1",
+                rusqlite::params![previous, value.to_string()],
+            )
+            .unwrap();
+    }
     let replaced = agt_mcp::McpDocument::stdio(
         "helper",
         wrapper.to_string_lossy().into_owned(),

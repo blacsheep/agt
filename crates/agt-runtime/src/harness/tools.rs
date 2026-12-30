@@ -163,8 +163,14 @@ impl ToolBridge<'_> {
                 return self.after_tool_call_mcp(alias, tool_call, Err(denial), None, None);
             }
         }
+        let tool_call = self.store.start_call(tool_record)?;
+        self.store.save_tool_detail(
+            &tool_call.run_id,
+            &format!("call:{}", tool_call.id),
+            &[("arguments", &args)],
+        )?;
+        // Re-check deadline right before sending the MCP request in case audit persistence waited on a SQLite lock.
         if let Err(err) = self.check_active() {
-            let tool_call = self.store.start_call(tool_record)?;
             let runtime = match err.downcast_ref::<RuntimeError>() {
                 Some(RuntimeError::Stopped(code)) => RuntimeError::Stopped(*code),
                 Some(RuntimeError::Canceled) => RuntimeError::Canceled,
@@ -172,12 +178,6 @@ impl ToolBridge<'_> {
             };
             return self.after_tool_call_mcp(alias, tool_call, Err(runtime), None, None);
         }
-        let tool_call = self.store.start_call(tool_record)?;
-        self.store.save_tool_detail(
-            &tool_call.run_id,
-            &format!("call:{}", tool_call.id),
-            &[("arguments", &args)],
-        )?;
         let result = self.mcps.as_mut().unwrap().call(alias, args, self.token);
         let diagnostic = result.as_ref().err().and_then(RuntimeError::diagnostic);
         if let Err(RuntimeError::Canceled) = &result {
