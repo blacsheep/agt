@@ -6,6 +6,78 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+/// Verified in-memory snapshot of a mounted skill so failed refreshes never leak disk changes.
+#[derive(Clone, Debug)]
+struct SkillSnapshot {
+    reference: String,
+    name: String,
+    description: String,
+    content: String,
+    files: Vec<String>,
+    file_contents: std::collections::BTreeMap<String, String>,
+}
+
+fn snapshot_skills(
+    home: &Path,
+    skills: &[agt_core::ResourceRef],
+) -> std::collections::BTreeMap<String, SkillSnapshot> {
+    let store = agt_skill::SkillStore::new(home);
+    let mut snapshots = std::collections::BTreeMap::new();
+    for skill_ref in skills {
+        let category = skill_ref.category();
+        let package = skill_ref.package();
+        let Ok(doc) = store.read_document_summary_in(category, package) else {
+            continue;
+        };
+        let files = store.list_files_in(category, package).unwrap_or_default();
+        let mut file_contents = std::collections::BTreeMap::new();
+        for file in &files {
+            if let Ok(text) = store.read_file_in(category, package, file) {
+                file_contents.insert(file.clone(), text);
+            }
+        }
+        let key = format!("{category}/{package}");
+        snapshots.insert(
+            key.clone(),
+            SkillSnapshot {
+                reference: key,
+                name: doc.skill.name,
+                description: doc.skill.description,
+                content: doc.content,
+                files,
+                file_contents,
+            },
+        );
+    }
+    snapshots
+}
+
+fn paginate_chars(
+    text: &str,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    cap: Option<usize>,
+) -> Result<(String, usize, usize, Option<usize>, bool)> {
+    if limit == Some(0) {
+        return Err(ToolError::new("invalid_arguments", "limit must be at least 1.").into());
+    }
+    let total_chars = text.chars().count();
+    let start = offset.unwrap_or(0).min(total_chars);
+    let effective = match (limit, cap) {
+        (Some(l), Some(c)) => Some(l.min(c)),
+        (Some(l), None) => Some(l),
+        (None, c) => c,
+    };
+    let slice: String = match effective {
+        Some(max) => text.chars().skip(start).take(max).collect(),
+        None => text.chars().skip(start).collect(),
+    };
+    let returned = slice.chars().count();
+    let truncated = start + returned < total_chars;
+    let next_offset = truncated.then_some(start + returned);
+    Ok((slice, total_chars, start, next_offset, truncated))
+}
+
 /// Application operations shared by CLI, stdio MCP and hosted agent tools.
 pub struct ToolService {
     home: PathBuf,
@@ -14,6 +86,8 @@ pub struct ToolService {
     mcp_probe_enabled: bool,
     /// Frozen snapshot of the skills mounted on the running Agent (`None` outside hosted runs).
     mounted_skills: Option<Vec<agt_core::ResourceRef>>,
+    skill_snapshots: std::collections::BTreeMap<String, SkillSnapshot>,
+    skill_page_chars: Option<usize>,
     harness: Option<Box<dyn crate::HarnessControl>>,
     execution: Option<Box<dyn crate::ExecutionControl>>,
     work: Option<Box<dyn crate::WorkControl>>,
@@ -26,6 +100,8 @@ impl ToolService {
             messaging: Messaging::open(home, actor)?,
             resource_management: false,
             mounted_skills: None,
+            skill_snapshots: std::collections::BTreeMap::new(),
+            skill_page_chars: None,
             harness: None,
             execution: None,
             work: None,
@@ -77,17 +153,19 @@ impl ToolService {
                 || self.mounted_skills.as_ref().is_some_and(|s| !s.is_empty()))
         {
             let string = json!({"type":"string"});
+            let offset = json!({"type":"integer","minimum":0,"description":"Optional UTF-8 character offset (default 0) for paginated reads."});
+            let limit = json!({"type":"integer","minimum":1,"description":"Optional maximum UTF-8 characters to return per call."});
             result.extend([
                 schema(
                     "skill_read",
-                    "Load the full SKILL.md instructions and list supporting files for a skill mounted on this Agent. Use progressive disclosure: call only when the current task matches the skill description.",
-                    json!({"reference": string}),
+                    "Load the SKILL.md instructions and list supporting files for a skill mounted on this Agent. Use progressive disclosure: call only when the current task matches the skill description. Supports optional offset/limit character pagination when truncated is true.",
+                    json!({"reference": string, "offset": offset, "limit": limit}),
                     &["reference"],
                 ),
                 schema(
                     "skill_file",
-                    "Read a UTF-8 supporting file (e.g. references/guide.md or scripts/check.sh) inside a skill mounted on this Agent. Path must be relative using '/' and stay inside the skill directory.",
-                    json!({"reference": string, "path": string}),
+                    "Read a UTF-8 supporting file (e.g. references/guide.md or scripts/check.sh) inside a skill mounted on this Agent. Path must be relative using '/' and stay inside the skill directory. Supports optional offset/limit character pagination when truncated is true.",
+                    json!({"reference": string, "path": string, "offset": offset, "limit": limit}),
                     &["reference", "path"],
                 ),
             ]);
@@ -160,20 +238,25 @@ impl ToolService {
         self.resource_management = enabled;
         self
     }
-    /// Scope `skill_read` and `skill_file` to the snapshot of skills mounted on this Agent.
-    /// Never re-reads `agent.yaml` from disk, so failed capability refreshes keep the previous grant.
+    /// Cap `skill_read` / `skill_file` page size in characters so engines with output truncation
+    /// return clean paginated slices instead of dropping middle instructions.
+    pub fn with_skill_page_chars(mut self, chars: usize) -> Self {
+        self.skill_page_chars = Some(chars.max(1));
+        self
+    }
+    /// Scope `skill_read` and `skill_file` to a frozen snapshot of the skills mounted on this Agent.
+    /// Neither references nor bodies are re-read from disk, so failed capability refreshes keep the previous grant and content.
     pub fn with_mounted_skills(mut self, skills: Vec<agt_core::ResourceRef>) -> Self {
+        self.skill_snapshots = snapshot_skills(&self.home, &skills);
         self.mounted_skills = Some(skills);
         self
     }
     /// Replace the mounted-skills snapshot after a successful capability refresh.
     pub fn set_mounted_skills(&mut self, skills: Vec<agt_core::ResourceRef>) {
+        self.skill_snapshots = snapshot_skills(&self.home, &skills);
         self.mounted_skills = Some(skills);
     }
-    fn resolve_mounted_skill(
-        &self,
-        raw: &str,
-    ) -> Result<(agt_core::CategoryName, agt_core::PackageRef)> {
+    fn resolve_mounted_skill(&self, raw: &str) -> Result<&SkillSnapshot> {
         let (category, name) = crate::resources::resource_ref("skill", raw)?;
         let package: agt_core::PackageRef = name.parse()?;
         if !self
@@ -187,7 +270,14 @@ impl ToolService {
                 ToolError::new("permission_denied", "Skill is not mounted on this Agent.").into(),
             );
         }
-        Ok((category, package))
+        let key = format!("{category}/{package}");
+        self.skill_snapshots.get(&key).ok_or_else(|| {
+            ToolError::new(
+                "skill_unavailable",
+                "Mounted skill snapshot is unavailable.",
+            )
+            .into()
+        })
     }
     fn require_resource_management(&self) -> Result<()> {
         if self.resource_management {
@@ -300,27 +390,40 @@ impl ToolService {
             }
             "skill_read" => {
                 let d: SkillRead = serde_json::from_value(args)?;
-                let (category, package) = self.resolve_mounted_skill(&d.reference)?;
-                let store = agt_skill::SkillStore::new(&self.home);
-                let doc = store.read_document_summary_in(&category, &package)?;
-                let files = store.list_files_in(&category, &package)?;
+                let snap = self.resolve_mounted_skill(&d.reference)?;
+                let (content, total_chars, offset, next_offset, truncated) =
+                    paginate_chars(&snap.content, d.offset, d.limit, self.skill_page_chars)?;
                 json!({
-                    "reference": format!("{category}/{package}"),
-                    "name": doc.skill.name,
-                    "description": doc.skill.description,
-                    "content": doc.content,
-                    "files": files,
+                    "reference": snap.reference,
+                    "name": snap.name,
+                    "description": snap.description,
+                    "content": content,
+                    "files": snap.files,
+                    "offset": offset,
+                    "total_chars": total_chars,
+                    "truncated": truncated,
+                    "next_offset": next_offset,
                 })
             }
             "skill_file" => {
                 let d: SkillFile = serde_json::from_value(args)?;
-                let (category, package) = self.resolve_mounted_skill(&d.reference)?;
-                let content = agt_skill::SkillStore::new(&self.home)
-                    .read_file_in(&category, &package, &d.path)?;
+                let snap = self.resolve_mounted_skill(&d.reference)?;
+                let raw = snap.file_contents.get(&d.path).ok_or_else(|| {
+                    ToolError::new(
+                        "not_found",
+                        "Supporting UTF-8 file not found in mounted skill snapshot.",
+                    )
+                })?;
+                let (content, total_chars, offset, next_offset, truncated) =
+                    paginate_chars(raw, d.offset, d.limit, self.skill_page_chars)?;
                 json!({
-                    "reference": format!("{category}/{package}"),
+                    "reference": snap.reference,
                     "path": d.path,
                     "content": content,
+                    "offset": offset,
+                    "total_chars": total_chars,
+                    "truncated": truncated,
+                    "next_offset": next_offset,
                 })
             }
             "resource_write" => {
@@ -855,12 +958,20 @@ struct ProviderReference {
 #[serde(deny_unknown_fields)]
 struct SkillRead {
     reference: String,
+    #[serde(default)]
+    offset: Option<usize>,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SkillFile {
     reference: String,
     path: String,
+    #[serde(default)]
+    offset: Option<usize>,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

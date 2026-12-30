@@ -202,27 +202,84 @@ impl PreparedHarness {
             sessions,
         })
     }
+    pub(super) fn static_fingerprint(
+        &self,
+        config: &HarnessConfig,
+        worktree: Option<&crate::harness_sessions::SessionWorktree>,
+    ) -> Result<String> {
+        let Self {
+            agent,
+            config_instructions,
+            tools,
+            mcps,
+            ..
+        } = self;
+        let wt_key = worktree.map(|w| json!([w.repo, w.path, w.branch]));
+        let mut sorted_tools: Vec<_> = tools.iter().map(|t| (&t.name, &t.input_schema)).collect();
+        sorted_tools.sort_by(|a, b| a.0.cmp(b.0));
+        let mut sorted_mcps: Vec<_> = mcps
+            .iter()
+            .map(|(reference, doc)| (reference.as_str(), &doc.server))
+            .collect();
+        sorted_mcps.sort_by(|a, b| a.0.cmp(b.0));
+        Ok(crate::fingerprint(&serde_json::to_vec(&json!({
+            "agent": format!("{agent:?}"),
+            "harness": config,
+            "worktree": wt_key,
+            "input_format": 4,
+            "instructions": config_instructions,
+            "tools": sorted_tools,
+            "mcps": sorted_mcps,
+        }))?))
+    }
     pub(super) fn fingerprint(
         &self,
         config: &HarnessConfig,
         worktree: Option<&crate::harness_sessions::SessionWorktree>,
         extra_tools: &[Tool],
     ) -> Result<Option<String>> {
-        let Self {
-            agent,
-            config_instructions,
-            tools,
-            ..
-        } = self;
-        let wt_key = worktree.map(|w| json!([w.repo, w.path, w.branch]));
-        let all_tools: Vec<_> = tools
+        let static_fp = self.static_fingerprint(config, worktree)?;
+        let mut sorted_extra: Vec<_> = extra_tools
             .iter()
-            .chain(extra_tools.iter())
-            .map(|t| json!([t.name, t.input_schema]))
+            .map(|t| (&t.name, &t.input_schema))
             .collect();
-        Ok(Some(crate::fingerprint(&serde_json::to_vec(
-            &json!({"agent":format!("{agent:?}"),"harness":config,"worktree":wt_key,"input_format":3,"instructions":config_instructions,"tools":all_tools}),
-        )?)))
+        sorted_extra.sort_by(|a, b| a.0.cmp(b.0));
+        Ok(Some(crate::fingerprint(&serde_json::to_vec(&json!({
+            "static": static_fp,
+            "extra_tools": sorted_extra,
+        }))?)))
+    }
+    pub(super) fn verify_checkpoint_static(
+        &self,
+        store: &RunStore,
+        session: &crate::harness_sessions::HarnessSession,
+        previous: &str,
+    ) -> Result<()> {
+        let crate::work::wait::Checkpoint::External {
+            session_record,
+            thread_id,
+            static_config_fingerprint,
+            ..
+        } = store.checkpoint(previous)?
+        else {
+            return Err(error("checkpoint engine mismatch"));
+        };
+        if session_record != self.scope || session.session_id.as_deref() != Some(thread_id.as_str())
+        {
+            return Err(error(
+                "engine session or configuration changed since suspension; inspect before new work",
+            ));
+        }
+        if let Some(saved_static) = static_config_fingerprint {
+            let current_static =
+                self.static_fingerprint(&session.config, session.worktree.as_ref())?;
+            if saved_static != current_static {
+                return Err(error(
+                    "engine session or configuration changed since suspension; inspect before new work",
+                ));
+            }
+        }
+        Ok(())
     }
     pub(super) fn verify_checkpoint(
         &self,
@@ -235,6 +292,7 @@ impl PreparedHarness {
             session_record,
             thread_id,
             config_fingerprint,
+            ..
         } = store.checkpoint(previous)?
         else {
             return Err(error("checkpoint engine mismatch"));

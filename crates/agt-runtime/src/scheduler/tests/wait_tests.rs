@@ -806,6 +806,139 @@ fn run_codex_wait(with_mcp: bool) {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn codex_wait_rejects_modified_mcp_command_before_spawning() {
+    let (home, user, chat) = external_fixture();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp.py");
+    let doc = agt_mcp::McpDocument::stdio(
+        "helper",
+        "python3",
+        vec![fixture.to_string_lossy().into_owned()],
+        [],
+        fixture.parent().unwrap(),
+    )
+    .unwrap();
+    agt_mcp::McpStore::new(home.path()).add(doc).unwrap();
+    AgentStore::new(home.path()).add_mcp("a", "helper").unwrap();
+    AgentStore::new(home.path())
+        .update_in(&agt_core::CategoryName::default(), "a", |c| {
+            c.builtin_tools
+                .push(agt_agent::BuiltinTool::TaskCollaboration);
+            Ok(())
+        })
+        .unwrap();
+    let executable = home.path().join("codex-fixture");
+    let script = std::fs::read_to_string(&executable)
+        .unwrap()
+        .replace("if 'TOOL' in text:", "if 'AGT task continuation.' not in text:")
+        .replace(
+            "'tool':'framework_resource_list','arguments':{'kind':'agent'}",
+            &format!(
+                "'tool':'framework_task_request','arguments':{}",
+                json!({"assignee":"b","conversation":chat,"input":"child work","request_key":"codex-child-mcp-drift"})
+            ),
+        )
+        .replace(
+            " elif id=='tool':finish(thread,turn,'tool completed')",
+            " elif id=='tool':\n  child=json.loads(v['result']['contentItems'][0]['text'])['id']\n  emit({'id':'await','method':'item/tool/call','params':{'threadId':thread,'turnId':turn,'tool':'framework_task_await','arguments':{'task_id':child,'deadline':int(time.time()*1000)+60000}}})\n elif id=='await':\n  assert v['result']['success'], v\n  note('turn/completed',{'threadId':thread,'turn':{'id':turn,'status':'completed'}})",
+        );
+    std::fs::write(&executable, script).unwrap();
+    let mut s = begin(home.path(), &user, &chat);
+    let source = s.store.tasks().unwrap()[0].message.clone();
+    let control = TaskControl::local(
+        home.path(),
+        Actor {
+            principal: PrincipalId::new("user"),
+            role: Role::Manager,
+            automated_depth: None,
+        },
+    );
+    let item = control
+        .call(
+            "task_request",
+            json!({"assignee":"a","conversation":chat,"input":"coordinate work","request_key":"codex-parent-mcp-drift","source_message":source}),
+        )
+        .unwrap();
+    let parent = item["id"].as_str().unwrap();
+    crate::work::reconcile(home.path()).unwrap();
+    s.scan().unwrap();
+    let task = claim_work(&mut s, parent);
+    execute(
+        home.path(),
+        task,
+        &mut Answer(json!({})),
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    crate::work::reconcile(home.path()).unwrap();
+    let ledger = WorkLedger::open(home.path()).unwrap();
+    assert!(matches!(
+        ledger.get(parent).unwrap().state,
+        WorkState::WaitingDependency { .. }
+    ));
+    let child = ledger
+        .pending_execution()
+        .unwrap()
+        .into_iter()
+        .find(|i| i.request.assignee == "b")
+        .unwrap();
+    s.scan().unwrap();
+    let task = claim_work(&mut s, &child.id);
+    execute(
+        home.path(),
+        task,
+        &mut Answer(json!({"role":"assistant","content":"child complete"})),
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    crate::work::reconcile(home.path()).unwrap();
+    crate::work::reconcile(home.path()).unwrap();
+    // Replace MCP command with a sentinel wrapper before resuming.
+    let sentinel = home.path().join("mcp-spawned");
+    let wrapper = home.path().join("spawn-sentinel.sh");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\ntouch '{}'\nexec python3 '{}'\n",
+            sentinel.display(),
+            fixture.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let replaced = agt_mcp::McpDocument::stdio(
+        "helper",
+        wrapper.to_string_lossy().into_owned(),
+        vec![],
+        [],
+        fixture.parent().unwrap(),
+    )
+    .unwrap();
+    agt_mcp::McpStore::new(home.path())
+        .apply_batch(vec![agt_mcp::McpWritePlan::replace(replaced)])
+        .unwrap();
+    let task = claim_work(&mut s, parent);
+    execute(
+        home.path(),
+        task,
+        &mut Answer(json!({})),
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    crate::work::reconcile(home.path()).unwrap();
+    assert!(
+        !sentinel.exists(),
+        "modified MCP command must not spawn before static checkpoint check"
+    );
+    assert!(
+        matches!(ledger.get(parent).unwrap().state, WorkState::Failed { .. }),
+        "{:?}",
+        ledger.get(parent).unwrap()
+    );
+}
+
 #[test]
 fn refreshed_skills_survive_checkpoint_resume_without_replaying_configuration_write() {
     let (home, mut scheduler, chat, parent) = setup();

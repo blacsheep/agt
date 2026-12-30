@@ -76,6 +76,7 @@ impl McpGateway {
                 gateway.targets.insert(alias, (server_index, tool.name));
             }
         }
+        gateway.tools.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(gateway)
     }
 

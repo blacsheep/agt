@@ -125,7 +125,7 @@ agt harness models toolsmith
 
 | 支持 | 不支持 |
 | --- | --- |
-| 角色 Prompt 和 Skill | agt 的 MCP 资源 |
+| 角色 Prompt、Skill 索引和 agt 的 MCP 资源（经 AGT 桥接） | 显式 delegate 允许名单 |
 | `resource_management`、`task_collaboration`、消息、记忆、任务 | `local_execution` |
 | 响应策略 `mentioned` 和 `manual` | 响应策略 `all` |
 | 流式预览、`/stop`、`/new` | `/review`、`/diff`、导入或分叉 Codex 线程 |

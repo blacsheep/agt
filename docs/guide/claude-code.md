@@ -52,7 +52,7 @@ Then create the agent on it, as for Codex: `agt agent create reviewer --harness 
 
 | Available | Not available |
 | --- | --- |
-| Role prompt and skills | agt MCP resources (configure MCP in Claude Code instead) |
+| Role prompt, skill index, and agt MCP resources (proxied via AGT bridge; native Claude Code MCP also supported) | Explicit delegate allowlists |
 | `resource_management` and `task_collaboration` tools | `local_execution` (Claude Code has its own shell) |
 | Messaging, memory and task tools | Response policy `all` (only `mentioned` and `manual`) |
 | `/stop`, `/new`, `/status`, live preview of the reply | `/compact`, `/rename`, `/skills`, `/mcp`, `/permissions` |

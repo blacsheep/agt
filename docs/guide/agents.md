@@ -51,7 +51,7 @@ Good prompts for group work say when to answer `[[silent]]`, so agents do not re
 
 ## Skills
 
-A skill is a reusable instruction package (`SKILL.md` with a name and description in its front matter). The text of every attached skill is added to the agent's system prompt when a run starts.
+A skill is a reusable instruction package (`SKILL.md` with a name and description in its front matter). Tool-calling models and harness agents receive only a skill index at run start and load full bodies and bundled files on demand via `framework_skill_read` / `framework_skill_file`; models with `tool_call: false` fall back to inline skill text.
 
 ```bash
 agt skill create code-review --description 'Review source code'   # creates a skeleton

@@ -47,9 +47,13 @@ impl HarnessRun<'_> {
                     crate::StopCode::CancellationRequested,
                 ),
             };
-            record
-                .termination
-                .get_or_insert_with(|| crate::Termination::new(code));
+            // Always preserve the runtime stop cause even if the engine subsequently returned an error.
+            if let Some(termination) = &mut record.termination {
+                termination.code = code;
+                termination.source = code.source().into();
+            } else {
+                record.termination = Some(crate::Termination::new(code));
+            }
             Err(err)
         } else {
             (if completion_won {
@@ -120,6 +124,9 @@ impl HarnessRun<'_> {
                         .session_id
                         .ok_or_else(|| error("completed turn has no thread"))?,
                     config_fingerprint: record.config_fingerprint.clone(),
+                    static_config_fingerprint: Some(
+                        prepared.static_fingerprint(&session.config, session.worktree.as_ref())?,
+                    ),
                 },
             )?;
             execution_lock

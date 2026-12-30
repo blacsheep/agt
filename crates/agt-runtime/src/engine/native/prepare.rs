@@ -156,11 +156,15 @@ fn framework_service(
                 .with_resumable_wait(),
         ));
     }
+    let output_tokens = (crate::context::input_budget(agent) / 16).max(128);
+    // Reserve space for the JSON envelope and worst-case 3-byte CJK UTF-8 characters.
+    let skill_page_chars = (output_tokens * 4).saturating_sub(512).div_ceil(3).max(256);
     Ok(Some(
         service
             .with_discussion(runtime.discussion.clone())
             .with_run(Some(record.id.clone()))
             .with_resource_management(resource_management)
+            .with_skill_page_chars(skill_page_chars)
             .with_mounted_skills(
                 agent
                     .definition

@@ -9,6 +9,10 @@ impl HarnessRun<'_> {
         let home = self.home;
         let task = self.task;
         let token = self.token;
+        if let Some(code) = self.stopped.get() {
+            execution_lock.canceling().map_err(error)?;
+            return Err(RuntimeError::Stopped(code));
+        }
         execution_lock
             .check()
             .map_err(|_| RuntimeError::Stopped(crate::StopCode::HarnessLeaseLost))?;

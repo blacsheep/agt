@@ -25,6 +25,7 @@ struct HarnessRun<'a> {
     thread: Option<String>,
     input: String,
     completed: Cell<bool>,
+    stopped: &'a Cell<Option<crate::StopCode>>,
 }
 
 fn error(e: impl std::fmt::Display) -> RuntimeError {
@@ -63,6 +64,11 @@ pub(crate) fn execute(
         .as_ref()
         .map(|w| json!({"repo":w.repo,"path":w.path,"branch":w.branch}));
     crate::progress::stage(record, store, task, "preparing")?;
+    // Phase 1: verify session identity and static configuration (including MCP server digests)
+    // before spawning any MCP subprocesses.
+    if let Some(previous) = &previous {
+        prepared.verify_checkpoint_static(store, &session, previous)?;
+    }
     let mut mcp_gateway = if prepared.mcps.is_empty() {
         None
     } else {
@@ -89,6 +95,7 @@ pub(crate) fn execute(
     } else {
         None
     };
+    let stopped = Cell::new(None);
     let run = HarnessRun {
         home,
         token,
@@ -100,6 +107,7 @@ pub(crate) fn execute(
         thread,
         input,
         completed: Cell::new(false),
+        stopped: &stopped,
     };
     run.check()?;
     let mut invocation = crate::CallRecord::new(
@@ -116,6 +124,8 @@ pub(crate) fn execute(
     }
     record.execution = Some(execution);
     let check = || run.check();
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_secs(effective_config.timeout_seconds);
     let mut bridge = tools::ToolBridge {
         home,
         task,
@@ -132,6 +142,8 @@ pub(crate) fn execute(
             .as_ref()
             .map(|t| t.conversation_id.to_string()),
         state: tools::ToolState::default(),
+        stopped: &stopped,
+        deadline,
     };
     let mut approval_bridge = approval::Bridge {
         store: crate::approval::ApprovalStore::open(home).map_err(error)?,
@@ -172,9 +184,18 @@ pub(crate) fn execute(
         Some(&mut approval_bridge),
     );
     if let Err(error) = &result {
-        record
-            .termination
-            .get_or_insert_with(|| crate::Termination::from_error(error));
+        if let Some(code) = stopped.get() {
+            if let Some(termination) = &mut record.termination {
+                termination.code = code;
+                termination.source = code.source().into();
+            } else {
+                record.termination = Some(crate::Termination::new(code));
+            }
+        } else {
+            record
+                .termination
+                .get_or_insert_with(|| crate::Termination::from_error(error));
+        }
         record.execution.as_mut().unwrap()["diagnostics"] = json!(client.diagnostics());
     }
     drop(client);

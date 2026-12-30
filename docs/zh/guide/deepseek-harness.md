@@ -52,7 +52,7 @@ agt harness resource test builder      # 启动 dsh 并检查 ACP 握手，不�
 
 | 可用 | 不可用 |
 | --- | --- |
-| 角色 Prompt 和 Skills | agt 的 MCP 资源（请在 DeepSeek Harness 里安装插件或配置 MCP） |
+| 角色 Prompt、Skill 索引和 agt 的 MCP 资源（经 AGT 桥接；同时保留原生插件/MCP） | 显式 delegate 允许名单 |
 | `resource_management` 和 `task_collaboration` 工具 | `local_execution` |
 | 消息、记忆和任务工具 | 响应策略 `all`（只支持 `mentioned` 和 `manual`） |
 | `/stop`、`/new`、`/status`，回复实时预览 | `/model`、`/compact`、`/rename`、`/skills`、`/mcp`、`/permissions` |

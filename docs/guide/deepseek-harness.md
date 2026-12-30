@@ -52,7 +52,7 @@ Then create the agent on it: `agt agent create builder --harness builder --promp
 
 | Available | Not available |
 | --- | --- |
-| Role prompt and skills | agt MCP resources (install plugins or MCP in DeepSeek Harness instead) |
+| Role prompt, skill index, and agt MCP resources (proxied via AGT bridge; native plugins/MCP also supported) | Explicit delegate allowlists |
 | `resource_management` and `task_collaboration` tools | `local_execution` |
 | Messaging, memory and task tools | Response policy `all` (only `mentioned` and `manual`) |
 | `/stop`, `/new`, `/status`, live preview of the reply | `/model`, `/compact`, `/rename`, `/skills`, `/mcp`, `/permissions` |

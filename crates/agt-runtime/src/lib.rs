@@ -98,7 +98,7 @@ mod alias_tests {
     use super::mcp_tool_alias;
 
     #[test]
-    fn readable_mcp_aliases_are_bounded_safe_and_collision_free() {
+    fn readable_mcp_aliases_are_bounded_and_safe() {
         let a = mcp_tool_alias("framework_mcp_", "default/github", "github", "create_issue");
         assert!(a.starts_with("framework_mcp_github_create_issue_"));
         assert!(a.len() <= 64);

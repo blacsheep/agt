@@ -25,7 +25,7 @@
 - 其他 Agent、Web/CLI 修改配置不会隐式刷新当前 Run。Harness 不使用这套 Native 刷新路径。详见[资源管理与能力生效](resource-flow.md)。
 - 普通聊天 Native 可在安全边界接纳 steering，在当前回合完成后处理 follow-up；Harness 后续普通消息使用独立 Run。
 - 有限模型步数由当前运行配置控制；不要把保留的 legacy `max_steps` 字段当作生效限制。
-- Harness 当前使用 Codex app-server，桥接框架工具和审批；不支持将 AGT MCP 挂载或显式 delegate 允许名单直接传入该执行路径。
+- Harness 通过各引擎适配器桥接框架工具、挂载的 AGT MCP 资源和审批（仍不支持将显式 delegate 允许名单传入该执行路径）。
 - 挂起记录已采用能力的执行指纹；恢复重新装配并核对指纹与工作目录，不匹配则拒绝续跑。
 - 挂起必须保存有效检查点；失败、取消、中断和结果不确定分别保留，不统一视为成功或可重试。
 

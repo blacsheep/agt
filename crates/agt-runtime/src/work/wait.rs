@@ -25,6 +25,8 @@ pub(crate) enum Checkpoint {
         session_record: String,
         thread_id: String,
         config_fingerprint: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        static_config_fingerprint: Option<String>,
     },
 }
 

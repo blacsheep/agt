@@ -11,7 +11,7 @@
 
 ## What it does
 
-A skill packages instructions for one kind of work, such as "how we review code" or "how to run the release checklist", so you can attach it to any agent instead of copying it into every prompt. Tool-calling models and harness agents use progressive disclosure: a run starts with only an index of mounted skill names, descriptions, and references, and agents load full `SKILL.md` bodies and bundled files on demand via `skill_read` and `skill_file` (`framework_skill_read` and `framework_skill_file` for harness agents). Models without tool calling (`tool_call: false`) automatically fall back to inlining the full text of mounted skills.
+A skill packages instructions for one kind of work, such as "how we review code" or "how to run the release checklist", so you can attach it to any agent instead of copying it into every prompt. Tool-calling models and harness agents use progressive disclosure: a run starts with only an index of mounted skill names, descriptions, and references, and agents load full `SKILL.md` bodies and bundled files on demand via `framework_skill_read` and `framework_skill_file` (supporting optional character `offset`/`limit` pagination). Models without tool calling (`tool_call: false`) automatically fall back to inlining the full text of mounted skills.
 
 Skills use the `SKILL.md` format: Markdown with a YAML front matter. Packages can be scoped, such as `@team/review`.
 

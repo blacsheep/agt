@@ -27,7 +27,7 @@ agt mcp probe files                       # start it and list its tools
 agt agent update researcher --add-mcp files
 ```
 
-**Agent tools:** register with `resource_write`, check with `mcp_probe`, attach with `resource_write(kind="agent", data={}, add={"mcps":["files"]})`. See [MCP tools](../guide/mcp.md#let-agents-build-their-own-tools).
+**Agent tools (native):** register with `resource_write`, check with `mcp_probe`, attach with `resource_write(kind="agent", data={}, add={"mcps":["files"]})`. Harness agents do not expose `mcp_probe` by default; probe from the CLI instead. See [MCP tools](../guide/mcp.md#let-agents-build-their-own-tools).
 
 ## Common parameters
 
@@ -115,7 +115,7 @@ Environment variables are read when agt connects, from the environment of the We
 - Tool arguments are validated against the server's input schema (JSON Schema 2020-12 by default) before anything else. Invalid calls return an error to the model and never reach the server or the approval queue.
 - Schemas may not load external references.
 - Every call goes through [approval](./permissions.md). To let a server's own `readOnlyHint` count, add `"trust_read_only_hint": true` to its entry in `mcpServers` (stdio or HTTP). Tools that server marks read-only then run without approval; its other tools are still reviewed. Only set this for servers you trust, since the hint comes from the server itself.
-- When an agent with `resource_management` changes its own MCP servers, the new tools load after its current batch of tool calls. If loading fails, it keeps the old tools and is told why.
+- When a native agent with `resource_management` changes its own MCP servers, the new tools load after its current batch of tool calls. If loading fails, it keeps the old tools and is told why. Harness agents apply MCP mount changes on new runs.
 
 ## Related modules
 

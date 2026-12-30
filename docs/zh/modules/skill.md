@@ -11,7 +11,7 @@
 
 ## 作用
 
-Skill 把某一类工作的指令打包，例如“我们如何审查代码”或“如何执行发布检查清单”，这样可以挂载到任何 Agent 上，而不必复制到每个 Prompt 里。支持工具调用的模型和 Harness Agent 会采用渐进式披露：执行开始时只注入已挂载 Skill 的名称、描述与引用索引，需要时再通过 `skill_read` 和 `skill_file`（Harness 中为 `framework_skill_read` 和 `framework_skill_file`）按需读取完整 `SKILL.md` 及附属文件。若模型不支持工具调用（`tool_call: false`），则自动回退为直接内联已挂载 Skill 的完整正文。
+Skill 把某一类工作的指令打包，例如“我们如何审查代码”或“如何执行发布检查清单”，这样可以挂载到任何 Agent 上，而不必复制到每个 Prompt 里。支持工具调用的模型和 Harness Agent 会采用渐进式披露：执行开始时只注入已挂载 Skill 的名称、描述与引用索引，需要时再通过 `framework_skill_read` 和 `framework_skill_file` 按需读取 `SKILL.md` 及附属文件（支持可选的 `offset`/`limit` 字符分页）。若模型不支持工具调用（`tool_call: false`），则自动回退为直接内联已挂载 Skill 的完整正文。
 
 Skill 使用 `SKILL.md` 格式：带 YAML front matter 的 Markdown。包名可以带作用域，例如 `@team/review`。
 

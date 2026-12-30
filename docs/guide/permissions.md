@@ -1,6 +1,6 @@
 # Permissions and approvals
 
-Attaching a tool to an agent decides what it *can* call. Approvals decide whether a particular call *may* run. agt has two approval paths: one for native agents' tool calls and one for requests from harness agents (Codex, Claude Code, DeepSeek Harness).
+Attaching a tool to an agent decides what it *can* call. Approvals decide whether a particular call *may* run. agt has two approval paths: one controlled by `permissions.mode` for native agents' tool calls and mounted AGT MCP calls proxied into harness agents, and one for native interactive requests from harness engines (Codex, Claude Code, DeepSeek Harness, OpenCode, Antigravity, Pi).
 
 ## Native tool calls
 

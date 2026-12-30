@@ -87,4 +87,4 @@ Agent 的每次调用在执行任何操作前，都会先按工具的输入 sche
 
 - stdio 服务在宿主机上以运行 agt 的用户权限运行，agt 不对其做沙箱隔离。只挂载你信任的服务。
 - 已经发给服务的请求无法撤回，即使你停止了讨论。
-- Harness Agent（Codex、Claude Code、DeepSeek Harness）不使用 agt 的 MCP 资源；请在 Harness 自己的配置中设置 MCP 服务。
+- Harness Agent（Codex、Claude Code、DeepSeek Harness、OpenCode、Antigravity、Pi）也可以挂载 agt 的 MCP 资源（经 AGT 本地桥接暴露并受 `permissions.mode` 审批约束），同时保留 Harness 自身配置的 MCP 服务。

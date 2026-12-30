@@ -21,12 +21,21 @@ pub(super) struct ToolBridge<'a> {
     pub(super) store: &'a RunStore,
     pub(super) current_chat: Option<String>,
     pub(super) state: ToolState,
+    pub(super) stopped: &'a std::cell::Cell<Option<crate::StopCode>>,
+    pub(super) deadline: std::time::Instant,
 }
 impl ToolBridge<'_> {
     fn record_stop(&mut self, err: anyhow::Error) -> anyhow::Error {
         if let Some(runtime) = err.downcast_ref::<RuntimeError>()
             && matches!(runtime, RuntimeError::Canceled | RuntimeError::Stopped(_))
         {
+            let code = match runtime {
+                RuntimeError::Stopped(code) => *code,
+                _ => crate::StopCode::CancellationRequested,
+            };
+            if self.stopped.get().is_none() {
+                self.stopped.set(Some(code));
+            }
             self.state.stopped.get_or_insert_with(|| match runtime {
                 RuntimeError::Stopped(code) => RuntimeError::Stopped(*code),
                 _ => RuntimeError::Canceled,
@@ -41,6 +50,14 @@ impl ToolBridge<'_> {
                 _ => RuntimeError::Canceled,
             }
             .into());
+        }
+        if let Some(code) = self.stopped.get() {
+            let err = RuntimeError::Stopped(code);
+            return Err(self.record_stop(err.into()));
+        }
+        if std::time::Instant::now() >= self.deadline {
+            let err = RuntimeError::Stopped(crate::StopCode::HarnessTimeout);
+            return Err(self.record_stop(err.into()));
         }
         if let Err(err) = (self.check)() {
             let err = self.record_stop(err.into());
@@ -95,6 +112,19 @@ impl ToolBridge<'_> {
                 .as_mut()
                 .ok_or_else(|| anyhow::anyhow!("permission loop unavailable for MCP call"))?;
             let scope = crate::approval::Scope::new(self.audit_record, self.task);
+            let deadline = self.deadline;
+            let stopped_cell = self.stopped;
+            let base_check = self.check;
+            let check_with_deadline = || {
+                if let Some(code) = stopped_cell.get() {
+                    return Err(RuntimeError::Stopped(code));
+                }
+                if std::time::Instant::now() >= deadline {
+                    stopped_cell.set(Some(crate::StopCode::HarnessTimeout));
+                    return Err(RuntimeError::Stopped(crate::StopCode::HarnessTimeout));
+                }
+                base_check()
+            };
             let auth = permissions.authorize(
                 crate::permission::Request {
                     scope: &scope,
@@ -105,7 +135,7 @@ impl ToolBridge<'_> {
                     input: &self.audit_record.request.input,
                 },
                 self.token,
-                self.check,
+                &check_with_deadline,
             );
             let (allowed, _) = match auth {
                 Ok(value) => value,
@@ -133,6 +163,15 @@ impl ToolBridge<'_> {
                 return self.after_tool_call_mcp(alias, tool_call, Err(denial), None, None);
             }
         }
+        if let Err(err) = self.check_active() {
+            let tool_call = self.store.start_call(tool_record)?;
+            let runtime = match err.downcast_ref::<RuntimeError>() {
+                Some(RuntimeError::Stopped(code)) => RuntimeError::Stopped(*code),
+                Some(RuntimeError::Canceled) => RuntimeError::Canceled,
+                _ => error(err),
+            };
+            return self.after_tool_call_mcp(alias, tool_call, Err(runtime), None, None);
+        }
         let tool_call = self.store.start_call(tool_record)?;
         self.store.save_tool_detail(
             &tool_call.run_id,
@@ -142,8 +181,15 @@ impl ToolBridge<'_> {
         let result = self.mcps.as_mut().unwrap().call(alias, args, self.token);
         let diagnostic = result.as_ref().err().and_then(RuntimeError::diagnostic);
         if let Err(RuntimeError::Canceled) = &result {
+            if self.stopped.get().is_none() {
+                self.stopped
+                    .set(Some(crate::StopCode::CancellationRequested));
+            }
             self.state.stopped.get_or_insert(RuntimeError::Canceled);
         } else if let Err(RuntimeError::Stopped(code)) = &result {
+            if self.stopped.get().is_none() {
+                self.stopped.set(Some(*code));
+            }
             self.state
                 .stopped
                 .get_or_insert(RuntimeError::Stopped(*code));

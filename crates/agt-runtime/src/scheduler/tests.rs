@@ -2431,20 +2431,97 @@ fn harness_mcp_tool_error_audits_failed_and_increments_failures() {
 fn harness_mcp_approval_cancel_stops_run() {
     let (run, frame, calls) = review_mcp_run(Some("cancel"));
     assert_eq!(calls, vec![crate::CallState::Canceled], "frame={frame}");
-    assert_eq!(frame["result"]["success"], false, "frame={frame}");
+    // Interrupting immediately aborts the turn before returning a tool reply, or returns success=false.
+    assert!(
+        frame.is_null() || frame["result"]["success"] == false,
+        "frame={frame}"
+    );
     assert_eq!(
         run.termination.as_ref().map(|t| t.code),
         Some(crate::StopCode::CancellationRequested),
         "termination={:?}",
         run.termination
     );
-    // The fixture replies turn/completed after tool failure, so termination marks the run OutcomeUnknown rather than Completed.
+    assert!(
+        run.termination
+            .as_ref()
+            .and_then(|t| t.interrupt_requested_at)
+            .is_some(),
+        "expected turn/interrupt to be requested: {:?}",
+        run.termination
+    );
     assert!(
         matches!(run.state, RunState::Canceled | RunState::OutcomeUnknown),
         "state={:?}, output={:?}, frame={frame}",
         run.state,
         run.output
     );
+}
+#[cfg(unix)]
+#[test]
+fn harness_mcp_late_approval_after_timeout_does_not_execute() {
+    let (home, _, _) = external_fixture();
+    // Short harness timeout so an approval arriving after 1.5s must not execute the MCP call.
+    let hs = agt_harness::HarnessStore::new(home.path());
+    let mut cfg = hs
+        .read_in(&agt_core::CategoryName::default(), "local")
+        .unwrap()
+        .config;
+    cfg.timeout_seconds = 10;
+    hs.write_in(&agt_core::CategoryName::default(), "local", &cfg, false)
+        .unwrap();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp.py");
+    let doc = agt_mcp::McpDocument::stdio(
+        "helper",
+        "python3",
+        vec![fixture.to_string_lossy().into_owned()],
+        [("AGT_AUDIT_TEST_MODE".into(), "tool_error".into())],
+        fixture.parent().unwrap(),
+    )
+    .unwrap();
+    agt_mcp::McpStore::new(home.path()).add(doc).unwrap();
+    AgentStore::new(home.path()).add_mcp("a", "helper").unwrap();
+    let exe = home.path().join("codex-fixture");
+    let alias = crate::mcp_tool_alias("framework_mcp_", "default/helper", "helper", "读取/a__b");
+    let script = std::fs::read_to_string(&exe).unwrap().replace(
+        "'tool':'framework_resource_list','arguments':{'kind':'agent'}",
+        &format!("'tool':'{alias}','arguments':{{'query':'test'}}"),
+    );
+    std::fs::write(&exe, script).unwrap();
+    let mut policy = agt_config::RuntimeConfig::load(home.path()).unwrap();
+    policy.permissions.mode = agt_config::runtime::PermissionMode::Manual;
+    policy.save(home.path()).unwrap();
+    let path = home.path().to_owned();
+    let human = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(10_500));
+        let store = crate::approval::ApprovalStore::open(&path).unwrap();
+        if let Some(item) = store.list(None, None).unwrap().pop() {
+            let _ = store.decide(&item.id, item.revision, json!("allow"), "late", None);
+        }
+    });
+    let mut model = Answer(json!({}));
+    let mut runtime =
+        crate::Runtime::open(home.path(), &mut model, &agt_mcp::DefaultMcpClientFactory).unwrap();
+    let run = runtime
+        .run(RunRequest::new("a", "TOOL"), &CancellationToken::new())
+        .unwrap();
+    human.join().unwrap();
+    assert_ne!(run.state, RunState::Completed);
+    assert_eq!(
+        run.termination.as_ref().map(|t| t.code),
+        Some(crate::StopCode::HarnessTimeout),
+        "termination={:?}",
+        run.termination
+    );
+    let calls: Vec<_> = runtime
+        .runs()
+        .calls(&run.id, 0, 50)
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.kind == "mcp")
+        .collect();
+    assert_eq!(calls.len(), 1, "calls={calls:?}");
+    assert_eq!(calls[0].state, crate::CallState::Canceled);
 }
 #[cfg(unix)]
 #[test]

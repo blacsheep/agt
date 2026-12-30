@@ -1966,3 +1966,122 @@ fn failed_skill_refresh_keeps_previous_skill_snapshot() {
         "{out}"
     );
 }
+#[test]
+fn failed_same_skill_refresh_keeps_previous_skill_body() {
+    let home = home();
+    mount_resources(home.path(), "a");
+    let store = agt_skill::SkillStore::new(home.path());
+    let skill = store
+        .create(agt_skill::SkillCreateOptions::new("alpha", "Test skill.").unwrap())
+        .unwrap();
+    std::fs::write(
+        &skill.path,
+        "---\nname: alpha\ndescription: Test skill.\n---\nalpha-v1-marker\n",
+    )
+    .unwrap();
+    AgentStore::new(home.path())
+        .add_skill("a", "alpha")
+        .unwrap();
+    let mut model = Script::new(vec![
+        (
+            "default/a",
+            calls(vec![call(
+                "update",
+                "framework_resource_write",
+                json!({
+                    "kind": "skill",
+                    "reference": "alpha",
+                    "create": false,
+                    "data": {
+                        "text": "---\nname: alpha\ndescription: Test skill.\nallowed-tools: Read\n---\nalpha-v2-marker\n"
+                    }
+                }),
+            )]),
+        ),
+        (
+            "default/a",
+            calls(vec![call(
+                "read-alpha",
+                "framework_skill_read",
+                json!({"reference": "alpha"}),
+            )]),
+        ),
+        ("default/a", text("done")),
+    ]);
+    let run = Runtime::open(home.path(), &mut model, &DefaultMcpClientFactory)
+        .unwrap()
+        .run(request(), &CancellationToken::new())
+        .unwrap();
+    assert_eq!(run.state, RunState::Completed);
+    let result = &model.seen[2].1;
+    let out = result
+        .iter()
+        .rev()
+        .take(3)
+        .map(|v| v["content"].to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        out.contains("retains its previous tools and Skills"),
+        "{out}"
+    );
+    assert!(
+        out.contains("alpha-v1-marker") && !out.contains("alpha-v2-marker"),
+        "{out}"
+    );
+}
+#[test]
+fn native_long_skill_reads_middle_via_pagination() {
+    let home = home();
+    let store = agt_skill::SkillStore::new(home.path());
+    let skill = store
+        .create(agt_skill::SkillCreateOptions::new("long", "Long skill.").unwrap())
+        .unwrap();
+    let pad = "a".repeat(9000);
+    std::fs::write(
+        &skill.path,
+        format!("---\nname: long\ndescription: Long skill.\n---\n{pad}\nMIDDLE-MARKER\n{pad}\n"),
+    )
+    .unwrap();
+    AgentStore::new(home.path()).add_skill("a", "long").unwrap();
+    // Run page 1 first, then fetch page 2 using an offset derived from the default page size.
+    let im = agt_im::ImStore::open(home.path().join("im/im.db")).unwrap();
+    im.create_principal(agt_im::PrincipalInput {
+        id: agt_im::PrincipalId::new("user"),
+        kind: agt_im::PrincipalKind::User,
+        display_name: "User".into(),
+        metadata: json!({}),
+    })
+    .unwrap();
+    let service = agt_service::ToolService::open(
+        home.path(),
+        agt_service::Actor {
+            principal: agt_im::PrincipalId::new("user"),
+            role: agt_service::Role::Manager,
+            automated_depth: None,
+        },
+    )
+    .unwrap()
+    .with_skill_page_chars(2560)
+    .with_mounted_skills(vec![agt_core::ResourceRef::persisted(
+        "long".parse().unwrap(),
+    )]);
+    let mut offset = 0usize;
+    let mut collected = String::new();
+    let mut pages = 0usize;
+    loop {
+        let page = service
+            .call("skill_read", json!({"reference": "long", "offset": offset}))
+            .unwrap();
+        collected.push_str(page["content"].as_str().unwrap());
+        pages += 1;
+        if page["truncated"] == true {
+            offset = page["next_offset"].as_u64().unwrap() as usize;
+        } else {
+            break;
+        }
+        assert!(pages < 20, "pagination did not terminate");
+    }
+    assert!(pages > 1, "expected multiple pages");
+    assert!(collected.contains("MIDDLE-MARKER"));
+}

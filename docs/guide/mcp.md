@@ -87,4 +87,4 @@ Each call an agent makes is validated against the tool's input schema before any
 
 - stdio servers run on the host with the permissions of the user running agt. agt does not sandbox them. Attach only servers you trust.
 - A request already sent to a server cannot be recalled, even if you stop the discussion.
-- Harness agents (Codex, Claude Code, DeepSeek Harness) do not use agt's MCP resources; configure MCP servers in the harness itself.
+- Harness agents (Codex, Claude Code, DeepSeek Harness, OpenCode, Antigravity, Pi) can also mount agt's MCP resources (proxied through AGT's local bridge and checked by `permissions.mode`) alongside MCP servers configured in the harness itself.
