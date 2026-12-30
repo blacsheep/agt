@@ -63,6 +63,11 @@ impl ToolBridge<'_> {
             let err = self.record_stop(err.into());
             return Err(err);
         }
+        // Re-check deadline after `self.check()` since scheduled task guards can wait on a SQLite lock.
+        if std::time::Instant::now() >= self.deadline {
+            let err = RuntimeError::Stopped(crate::StopCode::HarnessTimeout);
+            return Err(self.record_stop(err.into()));
+        }
         Ok(())
     }
     pub(super) fn call(&mut self, name: &str, args: Value) -> anyhow::Result<Value> {

@@ -103,7 +103,7 @@ fn paginate_json_bytes(
         return Ok(full);
     }
     // Binary search the largest UTF-8 character slice whose serialized JSON fits inside `budget`.
-    let mut lo = 0usize;
+    let mut lo = 1usize;
     let mut hi = max_chars;
     let mut best = None;
     while lo <= hi {
@@ -112,13 +112,17 @@ fn paginate_json_bytes(
         if serde_json::to_string(&candidate)?.len() <= budget {
             best = Some(candidate);
             lo = mid + 1;
-        } else if mid == 0 {
-            break;
         } else {
             hi = mid - 1;
         }
     }
-    Ok(best.unwrap_or_else(|| build(0)))
+    best.ok_or_else(|| {
+        ToolError::new(
+            "budget_exceeded",
+            "Tool output budget is too small to return a paginated skill chunk.",
+        )
+        .into()
+    })
 }
 
 /// Application operations shared by CLI, stdio MCP and hosted agent tools.
@@ -456,20 +460,41 @@ impl ToolService {
                 let d: SkillRead = serde_json::from_value(args)?;
                 let snap = self.resolve_mounted_skill(&d.reference)?;
                 let mut include_files = d.offset.unwrap_or(0) == 0;
-                if include_files && let Some(budget) = self.skill_page_bytes {
-                    let probe = json!({
-                        "reference": snap.reference,
-                        "name": snap.name,
-                        "description": snap.description,
-                        "content": "",
-                        "files": snap.files,
-                        "offset": 0,
-                        "total_chars": snap.content.chars().count(),
-                        "truncated": true,
-                        "next_offset": 0,
-                    });
-                    if serde_json::to_string(&probe)?.len() >= budget {
+                let mut include_description = true;
+                if let Some(budget) = self.skill_page_bytes {
+                    let first_char: String = snap
+                        .content
+                        .chars()
+                        .skip(d.offset.unwrap_or(0))
+                        .take(1)
+                        .collect();
+                    let make_probe = |with_files: bool, with_desc: bool| {
+                        let mut v = json!({
+                            "reference": snap.reference,
+                            "name": snap.name,
+                            "content": first_char,
+                            "offset": d.offset.unwrap_or(0),
+                            "total_chars": snap.content.chars().count(),
+                            "truncated": true,
+                            "next_offset": d.offset.unwrap_or(0) + first_char.chars().count(),
+                        });
+                        if with_desc {
+                            v["description"] = json!(snap.description);
+                        }
+                        if with_files {
+                            v["files"] = json!(snap.files);
+                        } else if d.offset.unwrap_or(0) == 0 && !snap.files.is_empty() {
+                            v["files_omitted"] = json!(true);
+                        }
+                        v
+                    };
+                    if include_files
+                        && serde_json::to_string(&make_probe(true, true))?.len() > budget
+                    {
                         include_files = false;
+                    }
+                    if serde_json::to_string(&make_probe(include_files, true))?.len() > budget {
+                        include_description = false;
                     }
                 }
                 paginate_json_bytes(
@@ -481,13 +506,15 @@ impl ToolService {
                         let mut value = json!({
                             "reference": snap.reference,
                             "name": snap.name,
-                            "description": snap.description,
                             "content": content,
                             "offset": offset,
                             "total_chars": total_chars,
                             "truncated": truncated,
                             "next_offset": next_offset,
                         });
+                        if include_description {
+                            value["description"] = json!(snap.description);
+                        }
                         if include_files {
                             value["files"] = json!(snap.files);
                         } else if offset == 0 && !snap.files.is_empty() {

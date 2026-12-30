@@ -2106,3 +2106,75 @@ fn native_long_skill_reads_middle_via_pagination() {
     assert!(runtime_pages.len() > 1, "expected multiple pages");
     assert!(collected.contains("MIDDLE-MARKER"));
 }
+#[test]
+fn native_skill_pagination_makes_progress_with_long_cjk_description() {
+    let home = home();
+    let store = agt_skill::SkillStore::new(home.path());
+    let long_desc = "说明".repeat(450);
+    let skill = store
+        .create(agt_skill::SkillCreateOptions::new("verbose", &long_desc).unwrap())
+        .unwrap();
+    let pad = "😀\n".repeat(400);
+    std::fs::write(
+        &skill.path,
+        format!("---\nname: verbose\ndescription: {long_desc}\n---\n{pad}END-MARKER\n"),
+    )
+    .unwrap();
+    AgentStore::new(home.path())
+        .add_skill("a", "verbose")
+        .unwrap();
+    ModelStore::new(home.path())
+        .update(
+            "fast",
+            agt_model::ModelConfigUpdate {
+                context_window: Some(8192),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut offset = 0usize;
+    let mut collected = String::new();
+    for step in 0..20 {
+        let mut model = Script::new(vec![
+            (
+                "default/a",
+                calls(vec![call(
+                    "read",
+                    "framework_skill_read",
+                    json!({"reference": "verbose", "offset": offset}),
+                )]),
+            ),
+            ("default/a", text("done")),
+        ]);
+        let mut req = request();
+        req.request_key = format!("verbose-page-{step}-{offset}");
+        let run = Runtime::open(home.path(), &mut model, &DefaultMcpClientFactory)
+            .unwrap()
+            .run(req, &CancellationToken::new())
+            .unwrap();
+        assert_eq!(run.state, RunState::Completed);
+        let raw = model.seen[1]
+            .1
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "tool")
+            .unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            !raw.contains("Tool output truncated for context"),
+            "hit generic truncation: {raw}"
+        );
+        let page: Value = serde_json::from_str(&raw).unwrap();
+        collected.push_str(page["content"].as_str().unwrap());
+        if page["truncated"] == true {
+            let next = page["next_offset"].as_u64().unwrap() as usize;
+            assert!(next > offset, "pagination stalled at {offset}");
+            offset = next;
+        } else {
+            break;
+        }
+    }
+    assert!(collected.contains("END-MARKER"));
+}
