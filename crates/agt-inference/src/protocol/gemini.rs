@@ -257,7 +257,12 @@ impl StreamDecoder for Stream {
                     "incomplete event stream".into(),
                 ));
             }
-            Some(_) => return Err(incomplete()),
+            Some(_) => {
+                if !self.usage.is_empty() {
+                    crate::model::set_error_usage(Some(self.usage.clone()));
+                }
+                return Err(incomplete());
+            }
         }
         let mut content = String::new();
         let mut calls = Vec::new();

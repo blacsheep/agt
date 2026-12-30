@@ -275,11 +275,19 @@ pub fn clear_error_usage() {
 }
 
 /// Save usage observed during a failed or incomplete request on this thread.
+/// Never lets a partial/missing snapshot overwrite an already-recorded total.
 pub fn set_error_usage(usage: Option<agt_core::TokenUsage>) {
     if let Some(u) = usage
         && !u.is_empty()
     {
-        LAST_ERROR_USAGE.with(|slot| *slot.borrow_mut() = Some(u));
+        LAST_ERROR_USAGE.with(|slot| {
+            let mut current = slot.borrow_mut();
+            let incoming_has_total = u.total.is_some();
+            let existing_has_total = current.as_ref().is_some_and(|e| e.total.is_some());
+            if incoming_has_total || !existing_has_total {
+                *current = Some(u);
+            }
+        });
     }
 }
 
@@ -449,6 +457,40 @@ mod usage_tests {
                     .is_none()
             );
         }
+    }
+
+    #[test]
+    fn partial_error_usage_never_overwrites_recorded_total() {
+        clear_error_usage();
+        set_error_usage(Some(agt_core::TokenUsage {
+            input: Some(1000),
+            output: Some(500),
+            total: Some(1500),
+            quality: Some(agt_core::UsageQuality::Derived),
+            ..Default::default()
+        }));
+        set_error_usage(Some(agt_core::TokenUsage {
+            input: Some(1000),
+            output: Some(1),
+            total: None,
+            quality: Some(agt_core::UsageQuality::Missing),
+            ..Default::default()
+        }));
+        let saved = take_error_usage().expect("recorded total kept");
+        assert_eq!(saved.total, Some(1500));
+        assert_eq!(saved.quality, Some(agt_core::UsageQuality::Derived));
+
+        clear_error_usage();
+        let err = crate::protocol::select(&agt_model::ModelApiFormat::Gemini)
+            .message(&json!({
+                "candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "cut"}]}}],
+                "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 50, "totalTokenCount": 150}
+            }))
+            .unwrap_err();
+        assert!(matches!(err, RuntimeError::Model(_)));
+        let gem = take_error_usage().expect("Gemini MAX_TOKENS total kept");
+        assert_eq!(gem.total, Some(150));
+        assert_eq!(gem.quality, Some(agt_core::UsageQuality::Exact));
     }
 }
 
