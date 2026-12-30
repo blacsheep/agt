@@ -185,7 +185,7 @@ fn model_parts(message: &Value) -> Result<Vec<Value>> {
 struct Stream {
     parts: Vec<Value>,
     finish: Option<String>,
-    total: u64,
+    usage: agt_core::TokenUsage,
 }
 
 impl StreamDecoder for Stream {
@@ -200,8 +200,22 @@ impl StreamDecoder for Stream {
         if chunk["promptFeedback"]["blockReason"].is_string() {
             return Err(incomplete());
         }
-        if let Some(total) = chunk["usageMetadata"]["totalTokenCount"].as_u64() {
-            self.total = total;
+        if let Some(meta) = chunk["usageMetadata"].as_object() {
+            if let Some(v) = meta.get("promptTokenCount").and_then(Value::as_u64) {
+                self.usage.input = Some(v);
+            }
+            if let Some(v) = meta.get("candidatesTokenCount").and_then(Value::as_u64) {
+                self.usage.output = Some(v);
+            }
+            if let Some(v) = meta.get("cachedContentTokenCount").and_then(Value::as_u64) {
+                self.usage.cached = Some(v);
+            }
+            if let Some(v) = meta.get("thoughtsTokenCount").and_then(Value::as_u64) {
+                self.usage.reasoning = Some(v);
+            }
+            if let Some(v) = meta.get("totalTokenCount").and_then(Value::as_u64) {
+                self.usage.total = Some(v).filter(|n| *n > 0);
+            }
         }
         let candidate = &chunk["candidates"][0];
         for part in candidate["content"]["parts"]
@@ -255,7 +269,9 @@ impl StreamDecoder for Stream {
         }
         let mut message = assistant(content, calls);
         message["_gemini_parts"] = json!(std::mem::take(&mut self.parts));
-        Ok(set_total_tokens(message, self.total))
+        let total = self.usage.total.unwrap_or(0);
+        let message = crate::model::set_usage(message, &self.usage);
+        Ok(set_total_tokens(message, total))
     }
 
     fn context_rejected(&self, event: &Value) -> bool {

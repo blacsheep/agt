@@ -264,22 +264,72 @@ impl ModelClient for ChatCompletions {
     }
 }
 
-// Host-only accounting. Runtime consumes/removes this before appending to history.
+// Host-only accounting. Runtime consumes/removes these before appending to history.
 pub fn attach_usage(message: Value, usage: &Value, responses: bool) -> Value {
-    let total = usage["total_tokens"].as_u64().or_else(|| {
-        let (input, output) = if responses {
-            ("input_tokens", "output_tokens")
-        } else {
-            ("prompt_tokens", "completion_tokens")
-        };
-        Some(
-            usage[input]
-                .as_u64()?
-                .saturating_add(usage[output].as_u64()?),
+    let (input_key, output_key, cached_container, reasoning_container) = if responses {
+        (
+            "input_tokens",
+            "output_tokens",
+            "input_tokens_details",
+            "output_tokens_details",
         )
-    });
+    } else {
+        (
+            "prompt_tokens",
+            "completion_tokens",
+            "prompt_tokens_details",
+            "completion_tokens_details",
+        )
+    };
+    let input = usage[input_key].as_u64();
+    let output = usage[output_key].as_u64();
+    let cached = usage[cached_container]["cached_tokens"].as_u64();
+    let reasoning = usage[reasoning_container]["reasoning_tokens"].as_u64();
+    let total = usage["total_tokens"]
+        .as_u64()
+        .or_else(|| Some(input?.saturating_add(output?)));
     // Ignore nonsensical zero totals; cached input is already included in input/total.
+    let parsed = agt_core::TokenUsage {
+        input,
+        output,
+        cached,
+        cache_write: None,
+        reasoning,
+        total: total.filter(|n| *n > 0),
+    };
+    let message = set_usage(message, &parsed);
     set_total_tokens(message, total.unwrap_or(0))
+}
+
+/// Attach normalized token usage metadata for host-side accounting only.
+pub fn set_usage(mut message: Value, usage: &agt_core::TokenUsage) -> Value {
+    if !usage.is_empty()
+        && let Ok(encoded) = serde_json::to_value(usage)
+    {
+        message["_agt_usage"] = encoded;
+    }
+    message
+}
+
+/// Extract and remove host-only usage metadata so it never leaks into model history.
+pub fn take_usage(message: &mut Value) -> (Option<u64>, Option<agt_core::TokenUsage>) {
+    let total = message
+        .as_object_mut()
+        .and_then(|m| m.remove("_agt_total_tokens"))
+        .and_then(|v| v.as_u64());
+    let usage = message
+        .as_object_mut()
+        .and_then(|m| m.remove("_agt_usage"))
+        .and_then(|v| serde_json::from_value::<agt_core::TokenUsage>(v).ok())
+        .or_else(|| {
+            total
+                .filter(|n| *n > 0)
+                .map(agt_core::TokenUsage::from_total)
+        });
+    (
+        total.or_else(|| usage.as_ref().and_then(|u| u.total)),
+        usage,
+    )
 }
 
 /// Record the provider's token count for this step; zero means unknown.

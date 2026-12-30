@@ -267,6 +267,7 @@ fn mcp_approval_preserves_existing_harness_approval() {
                     call: "mcp-1",
                     tool: "framework_mcp_demo",
                     agent: "default/a",
+                    owner_engine: "native",
                     arguments: &json!({}),
                     input: "test"
                 },

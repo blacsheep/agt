@@ -126,6 +126,7 @@ impl NativeRun<'_, '_> {
                 call: &call.id,
                 tool: &call.function.name,
                 agent: &self.record.request.agent,
+                owner_engine: "native",
                 arguments,
                 input: &self.record.request.input,
             },

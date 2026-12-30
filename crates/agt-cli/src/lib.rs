@@ -26,6 +26,7 @@ mod framework;
 mod runtime;
 mod signals;
 mod upgrade;
+mod usage;
 
 #[derive(Debug, Parser)]
 #[command(name = "agt", version, about = "CLI-first agent resource manager")]
@@ -100,6 +101,9 @@ enum Command {
     /// inspect persisted agent executions
     #[command(subcommand)]
     Run(runtime::RunCommand),
+    /// inspect token consumption by agent and purpose (execution vs auto-judgment)
+    #[command(subcommand)]
+    Usage(usage::UsageCommand),
     /// manage generic IM participants, conversations and messages
     #[command(subcommand, alias = "conversation")]
     Im(ImCommand),
@@ -848,6 +852,7 @@ fn dispatch(command: Command, home: &Path, output: OutputMode, yes: bool) -> Res
     match command {
         Command::Config(command) => config::dispatch(command, home, output),
         Command::Events(command) => events::dispatch(command, home),
+        Command::Usage(command) => usage::dispatch(command, home, output),
         Command::Tool(command) => framework::tool(command, home, output),
         Command::Serve(args) => framework::serve(args, home),
         Command::Schedule(command) => framework::schedule(command, home, output),

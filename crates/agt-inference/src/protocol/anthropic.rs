@@ -211,15 +211,30 @@ fn finish(blocks: Vec<Value>, stop: Option<&str>, usage: &Value) -> Result<Value
     }
     let mut message = assistant(content, calls);
     message["_anthropic_content"] = json!(blocks);
-    let total = [
-        "input_tokens",
-        "cache_creation_input_tokens",
-        "cache_read_input_tokens",
-        "output_tokens",
-    ]
-    .iter()
-    .filter_map(|k| usage[*k].as_u64())
-    .sum::<u64>();
+    let raw_input = usage["input_tokens"].as_u64();
+    let cache_write = usage["cache_creation_input_tokens"].as_u64();
+    let cached = usage["cache_read_input_tokens"].as_u64();
+    let output = usage["output_tokens"].as_u64();
+    let input = if raw_input.is_some() || cache_write.is_some() || cached.is_some() {
+        Some(
+            raw_input
+                .unwrap_or(0)
+                .saturating_add(cache_write.unwrap_or(0))
+                .saturating_add(cached.unwrap_or(0)),
+        )
+    } else {
+        None
+    };
+    let total = [input, output].into_iter().flatten().sum::<u64>();
+    let parsed = agt_core::TokenUsage {
+        input,
+        output,
+        cached,
+        cache_write,
+        reasoning: None,
+        total: (total > 0).then_some(total),
+    };
+    let message = crate::model::set_usage(message, &parsed);
     Ok(set_total_tokens(message, total))
 }
 

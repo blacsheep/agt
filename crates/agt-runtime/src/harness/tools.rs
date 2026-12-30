@@ -136,6 +136,12 @@ impl ToolBridge<'_> {
                     call: &call_id,
                     tool: alias,
                     agent: &self.audit_record.request.agent,
+                    owner_engine: self
+                        .audit_record
+                        .execution
+                        .as_ref()
+                        .and_then(|e| e["engine"].as_str())
+                        .unwrap_or("harness"),
                     arguments: &args,
                     input: &self.audit_record.request.input,
                 },

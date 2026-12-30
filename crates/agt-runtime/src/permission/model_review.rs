@@ -18,6 +18,7 @@ impl ModelReview {
         agent: Option<ResolvedAgent>,
         config: &PermissionConfig,
         input: Value,
+        usage_meta: crate::token_usage::UsageMeta,
     ) -> Self {
         let (tx, rx) = mpsc::channel();
         let canceled = Arc::new(AtomicBool::new(false));
@@ -34,14 +35,16 @@ impl ModelReview {
                         json!({"role":"system","content":RULES}),
                         json!({"role":"user","content":input.to_string()}),
                     ];
-                    let value =
-                        ChatCompletions.complete_stream(&agent, &messages, &[], &mut |_| {
-                            if stop.load(Ordering::Relaxed) {
-                                Err(RuntimeError::Canceled)
-                            } else {
-                                Ok(())
-                            }
-                        })?;
+                    let mut raw_client = ChatCompletions;
+                    let mut recorder =
+                        crate::token_usage::UsageRecorder::new(&home, &mut raw_client, usage_meta);
+                    let value = recorder.complete_stream(&agent, &messages, &[], &mut |_| {
+                        if stop.load(Ordering::Relaxed) {
+                            Err(RuntimeError::Canceled)
+                        } else {
+                            Ok(())
+                        }
+                    })?;
                     if value["tool_calls"]
                         .as_array()
                         .is_some_and(|v| !v.is_empty())
