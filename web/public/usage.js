@@ -73,7 +73,7 @@ window.AgtUsage = (() => {
     return qs ? `?${qs}` : '';
   }
 
-  function coverageHtml(row) {
+  const coverageHtml = (row, align = 'end') => {
     const parts = [];
     if (row.request_count > 0) {
       const warn = row.missing_requests > 0 ? ' is-missing' : '';
@@ -83,8 +83,8 @@ window.AgtUsage = (() => {
       const warn = row.missing_turns > 0 ? ' is-missing' : '';
       parts.push(`<span class="usage-cov${warn}">${$t('Turn {0}/{1}', [fmtNum(row.reported_turns), fmtNum(row.turn_count)])}</span>`);
     }
-    return parts.length ? `<div class="usage-cov-stack">${parts.join('')}</div>` : '<span class="muted">—</span>';
-  }
+    return parts.length ? `<div class="usage-cov-stack${align === 'start' ? ' is-start' : ''}">${parts.join('')}</div>` : '<span class="muted">—</span>';
+  };
 
   function barChartSvg(total) {
     const segments = [
@@ -150,7 +150,7 @@ window.AgtUsage = (() => {
         <article class="usage-kpi is-primary">
           <span class="usage-kpi-label">${esc(totalLabel)}</span>
           <strong class="usage-kpi-value${t.total_tokens === null ? ' is-unknown' : ''}">${esc(fmtTotal(t.total_tokens))}</strong>
-          <small class="usage-kpi-sub">${esc(knownParts.join(' · ') || $t('暂无已上报明细'))}</small>
+          <small class="usage-kpi-sub usage-kpi-parts">${knownParts.length ? knownParts.map(p => `<span class="usage-kpi-part">${esc(p)}</span>`).join('') : esc($t('暂无已上报明细'))}</small>
         </article>
         <article class="usage-kpi">
           <span class="usage-kpi-label">${$t('业务执行')}</span>
@@ -174,7 +174,7 @@ window.AgtUsage = (() => {
         </article>
         <article class="usage-kpi${incomplete ? ' is-warn' : ''}">
           <span class="usage-kpi-label">${$t('数据覆盖')}</span>
-          <div class="usage-kpi-cov">${coverageHtml(t)}</div>
+          <div class="usage-kpi-cov">${coverageHtml(t, 'start')}</div>
           <small class="usage-kpi-sub">${esc(covNote)}</small>
         </article>
       </div>
@@ -185,6 +185,8 @@ window.AgtUsage = (() => {
       const name = agentDisplayName(row.agent_ref);
       const selected = filters.agent === row.agent_ref;
       const missingTag = hasMissing(row) ? `<span class="usage-known-tag" title="${$t('存在未上报用量的记录')}">${$t('已知')}</span>` : '';
+      const noKnown = !row.has_known_usage && row.total_tokens === null;
+      const fmtMetric = v => noKnown ? '<span class="usage-unknown">—</span>' : esc(fmtNum(v));
       return `<tr class="${selected ? 'is-selected' : ''}" data-usage-agent-row="${esc(row.agent_ref)}">
         <th scope="row" class="usage-sticky-col">
           <button type="button" class="usage-agent-btn" data-usage-filter-agent="${esc(row.agent_ref)}" aria-pressed="${selected}" title="${$t('点击筛选该 Agent 的明细')}">
@@ -192,18 +194,18 @@ window.AgtUsage = (() => {
             ${name !== row.agent_ref ? `<small>${esc(row.agent_ref)}</small>` : ''}
           </button>
         </th>
-        <td class="num">${esc(fmtNum(row.execution_tokens))}</td>
+        <td class="num">${fmtMetric(row.execution_tokens)}</td>
         <td class="num" title="${$t('参与 {0} · 分诊 {1} · 审核 {2}', [fmtNum(row.participation_tokens), fmtNum(row.triage_tokens), fmtNum(row.model_review_tokens)])}">
-          <span class="usage-cell-main">${esc(fmtNum(row.judgment_tokens))}</span>
-          ${row.judgment_tokens > 0 ? `<small class="usage-cell-sub">${esc(`${fmtNum(row.participation_tokens)} / ${fmtNum(row.triage_tokens)} / ${fmtNum(row.model_review_tokens)}`)}</small>` : ''}
+          <span class="usage-cell-main">${fmtMetric(row.judgment_tokens)}</span>
+          ${!noKnown && row.judgment_tokens > 0 ? `<small class="usage-cell-sub">${esc(`${fmtNum(row.participation_tokens)} / ${fmtNum(row.triage_tokens)} / ${fmtNum(row.model_review_tokens)}`)}</small>` : ''}
         </td>
-        <td class="num">${esc(fmtNum(row.compaction_tokens))}</td>
-        <td class="num">${esc(fmtNum(row.mixed_tokens))}</td>
+        <td class="num">${fmtMetric(row.compaction_tokens)}</td>
+        <td class="num">${fmtMetric(row.mixed_tokens)}</td>
         <td class="num">
-          <span class="usage-cell-main">${esc(fmtNum(row.input))} / ${esc(fmtNum(row.output))}</span>
+          <span class="usage-cell-main">${noKnown ? '<span class="usage-unknown">—</span>' : esc(`${fmtNum(row.input)} / ${fmtNum(row.output)}`)}</span>
         </td>
         <td class="num">
-          <span class="usage-cell-main">${esc(fmtNum(row.cached))} / ${esc(fmtNum(row.reasoning))}</span>
+          <span class="usage-cell-main">${noKnown ? '<span class="usage-unknown">—</span>' : esc(`${fmtNum(row.cached)} / ${fmtNum(row.reasoning)}`)}</span>
         </td>
         <td class="num">${coverageHtml(row)}</td>
         <td class="num usage-total-cell">
