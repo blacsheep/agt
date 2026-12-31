@@ -6,8 +6,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#5b5ff0"/>
-      <stop offset="1" stop-color="#8a4fe0"/>
+      <stop offset="0" stop-color="#27272a"/>
+      <stop offset="1" stop-color="#09090b"/>
     </linearGradient>
     <filter id="shadow" x="-15%" y="-15%" width="130%" height="135%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="0.93"/>
@@ -16,10 +16,12 @@
       <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
     </filter>
   </defs>
-  <g transform="translate(100 100) scale(12.875)" filter="url(#shadow)">
+  <g transform="translate(100 100) scale(12.875)">
+    <rect width="64" height="64" rx="14.37" fill="#09090b" filter="url(#shadow)"/>
     <rect width="64" height="64" rx="14.37" fill="url(#g)"/>
-    <circle cx="27.5" cy="36" r="10.5" fill="none" stroke="#fff" stroke-width="7"/>
-    <path d="M38 25.5V46.5" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/>
-    <circle cx="49" cy="15" r="6" fill="#5eead4"/>
+    <rect x="0.3" y="0.3" width="63.4" height="63.4" rx="14.07" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="0.6"/>
+    <circle cx="27.5" cy="36" r="10.5" fill="none" stroke="#f4f4f5" stroke-width="6.5"/>
+    <path d="M38 25.5V46.5" fill="none" stroke="#f4f4f5" stroke-width="6.5" stroke-linecap="round"/>
+    <circle cx="48.5" cy="15.5" r="4.5" fill="#a1a1aa"/>
   </g>
 </svg>
