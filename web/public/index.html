@@ -288,7 +288,10 @@
           </div>
           <button data-i18n id="new-resource" class="primary">＋ 新建资源</button>
         </div>
-        <div id="resource-tabs" class="tabs"></div>
+        <div class="resource-toolbar">
+          <div id="resource-tabs" class="tabs"></div>
+          <input data-i18n-attr="placeholder aria-label" id="resource-search" class="search resource-search" type="search" placeholder="搜索名称、分类或说明…" aria-label="搜索资源" />
+        </div>
         <div id="resources" class="resource-list panel"></div>
       </section>
       <section id="page-settings" class="page hidden">
