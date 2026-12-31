@@ -211,12 +211,14 @@
         <div class="ix-workspace">
           <details class="ix-filter-drawer"><summary><span data-i18n>观察范围与筛选</span> <span class="summary-hint" data-i18n>身份 · Agent · 会话 · 关键词</span></summary><div class="ix-filters">
             <label><span data-i18n>观察身份</span><select data-i18n-attr="aria-label" id="ix-viewer" aria-label="观察身份"></select></label>
-            <p data-i18n class="ix-note">只读查看此身份可访问的会话。切换身份会清空当前记录。</p>
-            <label><span data-i18n>搜索内容</span><input data-i18n-attr="placeholder" id="ix-query" type="search" placeholder="消息、Agent 或关键词"></label>
             <label><span data-i18n>参与者</span><select id="ix-agent"><option data-i18n value="">所有发送者</option></select></label>
             <label><span data-i18n>会话</span><select id="ix-conversation"><option data-i18n value="">已载入的会话</option></select></label>
             <label><span data-i18n>内容类型</span><select id="ix-kind"><option data-i18n value="">全部交互</option><option data-i18n value="task">任务委派</option><option data-i18n value="agent">Agent 消息</option><option data-i18n value="human">用户消息</option></select></label>
-            <button data-i18n id="ix-clear" class="secondary">清除筛选</button>
+            <label class="ix-filter-search"><span data-i18n>搜索内容</span><input data-i18n-attr="placeholder" id="ix-query" type="search" placeholder="消息、Agent 或关键词"></label>
+            <div class="ix-filter-foot">
+              <p data-i18n class="ix-note">只读查看此身份可访问的会话。切换身份会清空当前记录。</p>
+              <button data-i18n id="ix-clear" class="secondary" type="button">清除筛选</button>
+            </div>
             </div></details>
           <section data-i18n-attr="aria-label" class="ix-stream" aria-label="交互拓扑">
             <div class="ix-graph-toolbar"><div><strong data-i18n>协作网络</strong><span id="ix-graph-count"></span></div><div><button data-i18n id="ix-unfocus" class="secondary">全部关系</button><button data-i18n id="ix-fit" class="secondary">适应全图</button><button data-i18n id="ix-layout" class="secondary">重置布局</button></div></div>
