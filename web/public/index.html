@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title data-i18n>AGT Studio · 多 Agent 工作台</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <script src="/theme.js"></script>
@@ -29,6 +30,7 @@
     <script src="/settings.js" defer></script>
     <script src="/interaction-graph.js" defer></script>
     <script src="/interactions.js" defer></script>
+    <script src="/usage.js" defer></script>
     <script src="/update.js" defer></script>
   </head>
   <body class="workspace-page no-conversation">
@@ -45,6 +47,7 @@
         <button data-i18n-attr="aria-label title" class="nav" data-page="agents" aria-label="Agent 团队" title="Agent 团队"><span aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 4v2"/></svg></span><span data-i18n class="nav-label">Agent 团队</span><span id="agent-count" class="count">0</span></button>
         <button data-i18n-attr="aria-label title" class="nav" data-page="observer" aria-label="Agent 会话" title="Agent 会话"><span aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="14" rx="3"/><path d="M12 3v3M8 11h.01M16 11h.01M8 16h8"/></svg></span><span data-i18n class="nav-label">Agent 会话</span></button>
         <button data-i18n-attr="aria-label title" class="nav" data-page="interactions" aria-label="交互观察" title="交互观察"><span aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="5" cy="6" r="3"/><circle cx="19" cy="18" r="3"/><path d="M8 6h11v6m-3-3 3 3 3-3M16 18H5v-6m-3 3 3-3 3 3"/></svg></span><span data-i18n class="nav-label">交互观察</span></button>
+        <button data-i18n-attr="aria-label title" class="nav" data-page="usage" aria-label="Token 用量" title="Token 用量"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span><span data-i18n class="nav-label">Token 用量</span></button>
         <button data-i18n-attr="aria-label title" class="nav" data-page="resources" aria-label="资源库" title="资源库"><span aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span><span data-i18n class="nav-label">资源库</span></button>
         <button data-i18n-attr="aria-label title" class="nav" data-page="settings" aria-label="运行设置" title="运行设置"><span aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></span><span data-i18n class="nav-label">运行设置</span></button>
       </nav>
@@ -208,12 +211,14 @@
         <div class="ix-workspace">
           <details class="ix-filter-drawer"><summary><span data-i18n>观察范围与筛选</span> <span class="summary-hint" data-i18n>身份 · Agent · 会话 · 关键词</span></summary><div class="ix-filters">
             <label><span data-i18n>观察身份</span><select data-i18n-attr="aria-label" id="ix-viewer" aria-label="观察身份"></select></label>
-            <p data-i18n class="ix-note">只读查看此身份可访问的会话。切换身份会清空当前记录。</p>
-            <label><span data-i18n>搜索内容</span><input data-i18n-attr="placeholder" id="ix-query" type="search" placeholder="消息、Agent 或关键词"></label>
             <label><span data-i18n>参与者</span><select id="ix-agent"><option data-i18n value="">所有发送者</option></select></label>
             <label><span data-i18n>会话</span><select id="ix-conversation"><option data-i18n value="">已载入的会话</option></select></label>
             <label><span data-i18n>内容类型</span><select id="ix-kind"><option data-i18n value="">全部交互</option><option data-i18n value="task">任务委派</option><option data-i18n value="agent">Agent 消息</option><option data-i18n value="human">用户消息</option></select></label>
-            <button data-i18n id="ix-clear" class="secondary">清除筛选</button>
+            <label class="ix-filter-search"><span data-i18n>搜索内容</span><input data-i18n-attr="placeholder" id="ix-query" type="search" placeholder="消息、Agent 或关键词"></label>
+            <div class="ix-filter-foot">
+              <p data-i18n class="ix-note">只读查看此身份可访问的会话。切换身份会清空当前记录。</p>
+              <button data-i18n id="ix-clear" class="secondary" type="button">清除筛选</button>
+            </div>
             </div></details>
           <section data-i18n-attr="aria-label" class="ix-stream" aria-label="交互拓扑">
             <div class="ix-graph-toolbar"><div><strong data-i18n>协作网络</strong><span id="ix-graph-count"></span></div><div><button data-i18n id="ix-unfocus" class="secondary">全部关系</button><button data-i18n id="ix-fit" class="secondary">适应全图</button><button data-i18n id="ix-layout" class="secondary">重置布局</button></div></div>
@@ -258,6 +263,25 @@
         <p data-i18n class="form-note">启用后按响应策略处理消息；停用影响该 Agent 的所有会话，保留身份、历史与运行设置。</p>
         <div id="agents" class="cards"></div>
       </section>
+      <section id="page-usage" class="page hidden">
+        <div class="section-heading">
+          <div>
+            <h1 data-i18n>Token 用量</h1>
+            <p data-i18n>按 Agent 查看业务执行、自动判断与上下文压缩的消耗，以及数据上报覆盖率。</p>
+          </div>
+          <div class="heading-actions">
+            <button data-i18n id="usage-clear" class="quiet hidden" type="button">清除筛选</button>
+            <button data-i18n id="usage-refresh" class="secondary" type="button">刷新用量</button>
+          </div>
+        </div>
+        <div data-i18n-attr="aria-label" class="usage-toolbar" aria-label="Token 用量筛选">
+          <label><span data-i18n>时间范围</span><select data-i18n-attr="aria-label" id="usage-range" aria-label="时间范围"><option data-i18n value="all">全部时间</option><option data-i18n value="24h">最近 24 小时</option><option data-i18n value="7d">最近 7 天</option><option data-i18n value="30d">最近 30 天</option></select></label>
+          <label><span data-i18n>Agent</span><select data-i18n-attr="aria-label" id="usage-agent" aria-label="筛选 Agent"><option data-i18n value="">全部 Agent</option></select></label>
+          <label><span data-i18n>用途</span><select data-i18n-attr="aria-label" id="usage-purpose" aria-label="筛选用途"><option data-i18n value="">全部用途</option><option data-i18n value="execution">业务执行</option><option data-i18n value="participation">参与判断</option><option data-i18n value="triage">队列分诊</option><option data-i18n value="model_review">模型审核</option><option data-i18n value="compaction">上下文压缩</option><option data-i18n value="mixed">混合 / Harness</option></select></label>
+          <label class="usage-check"><input id="usage-missing" type="checkbox" /><span data-i18n>仅看缺失</span></label>
+        </div>
+        <div id="usage-content" class="usage-content" aria-live="polite"></div>
+      </section>
       <section id="page-resources" class="page hidden">
         <div class="section-heading">
           <div>
@@ -266,7 +290,10 @@
           </div>
           <button data-i18n id="new-resource" class="primary">＋ 新建资源</button>
         </div>
-        <div id="resource-tabs" class="tabs"></div>
+        <div class="resource-toolbar">
+          <div id="resource-tabs" class="tabs"></div>
+          <input data-i18n-attr="placeholder aria-label" id="resource-search" class="search resource-search" type="search" placeholder="搜索名称、分类或说明…" aria-label="搜索资源" />
+        </div>
         <div id="resources" class="resource-list panel"></div>
       </section>
       <section id="page-settings" class="page hidden">
@@ -288,8 +315,8 @@
       <div id="modal-error" class="form-error hidden" role="alert"></div>
     </dialog>
     <div data-i18n-attr="aria-label" id="conversation-menu" class="context-menu hidden" role="menu" aria-label="会话操作"></div>
-      <dialog id="agent-detail" class="agent-sheet" aria-labelledby="agent-detail-title"></dialog>
-    <dialog data-i18n-attr="aria-label" id="palette" class="palette" aria-label="命令面板">
+      <dialog id="agent-detail" class="agent-sheet" closedby="any" aria-labelledby="agent-detail-title"></dialog>
+    <dialog data-i18n-attr="aria-label" id="palette" class="palette" closedby="any" aria-label="命令面板">
       <div class="palette-search"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input data-i18n-attr="placeholder" id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" placeholder="搜索会话、联系人、页面或操作…" autocomplete="off" /><kbd>Esc</kbd></div>
       <ul data-i18n-attr="aria-label" id="palette-list" role="listbox" aria-label="结果"></ul>
       <p class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd> <span data-i18n>选择</span></span><span><kbd>Enter</kbd> <span data-i18n>打开</span></span><span><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>K</kbd> <span data-i18n>随时唤起</span></span></p>

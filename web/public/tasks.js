@@ -32,7 +32,7 @@ window.AgtTasks = (() => {
   const active = () => !$('#command-panel').classList.contains('hidden') && $('#command-panel').dataset.mode === 'tasks';
   function shell() {
     commandPanel($t('协作任务'), `<div class="task-toolbar"><input id="task-search" class="search" placeholder="${$t('搜索任务、执行者…')}" aria-label="${$t('搜索任务')}"><div><select id="task-scope" aria-label="${$t('任务范围')}"><option value="current">${$t('当前会话')}</option><option value="all">${$t('全部可见任务')}</option>${isObserver() ? '' : `<option value="incidents">${$t('工作空间异常')}</option>`}</select><select id="task-filter" aria-label="${$t('任务状态')}"><option value="active">${$t('进行中')}</option><option value="attention">${$t('需要处理')}</option><option value="all">${$t('全部状态')}</option><option value="done">${$t('已结束')}</option></select></div></div><p id="task-count" class="form-note" role="status">${$t('正在读取…')}</p><div id="task-list"></div><button id="task-more" type="button" class="quiet hidden">${$t('加载更早任务')}</button>`, 'tasks');
-    $('#command-panel-nav').innerHTML = '';
+    $('#command-panel-nav').replaceChildren();
     $('#task-search').oninput = render;
     $('#task-filter').onchange = render;
     $('#task-scope').onchange = () => load();

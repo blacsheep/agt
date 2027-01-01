@@ -58,6 +58,7 @@ const RUNTIME_SCHEMAS: &[&agt_storage::sqlite::Schema] = &[
     &crate::approval::SCHEMA,
     &crate::approval::RULES_SCHEMA,
     &crate::events::SCHEMA,
+    &crate::token_usage::SCHEMA,
     &agt_service::BINDINGS_SCHEMA,
 ];
 

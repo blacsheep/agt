@@ -960,7 +960,10 @@ function renderAgentPulse() {
     const work = (card.dataset.principals || '').split(' ').filter(Boolean).map(workingState).find(Boolean);
     card.classList.toggle('working', !!work); if (work) working++;
     if (card.querySelector('.binding-indicator.bound')) enabled++;
-    card.querySelector('.agent-live').textContent = work ? `${work.label}${work.conversation ? ' · ' + work.conversation : ''}` : '';
+    const live = card.querySelector('.agent-live');
+    const liveTitle = work ? `${work.label}${work.conversation ? ' · ' + work.conversation : ''}` : '';
+    live.textContent = work ? work.label : '';
+    live.title = liveTitle;
   });
   const total = items('agent').length;
   $('#team-pulse').innerHTML = total ? `<span><strong>${total}</strong> ${$t('位 Agent')}</span><span><strong>${enabled}</strong> ${$t('已启用')}</span><span class="${working ? 'live' : ''}"><strong>${working}</strong> ${$t('正在工作')}</span>` : '';
@@ -972,9 +975,9 @@ function renderAgents() {
     const status = enabled ? bindings.some(b=>b.enabled === false) ? $t('部分启用') : $t('已启用') : binding ? $t('已停用') : $t('未启用');
     const harnessItem = a.harness ? items('harness').find(h => ref(h) === ref(a.harness)) : null;
     const modelHtml = a.harness
-      ? `<span class="meta-pills"><span class="engine-pill">${esc(engineName(harnessItem?.engine || 'harness'))}</span><span>${esc(ref(a.harness))}</span></span>`
+      ? `<span class="meta-pills"><span class="engine-pill">${esc(engineName(harnessItem?.engine || 'harness'))}</span><span class="model-ref-text">${esc(ref(a.harness))}</span></span>`
       : esc(a.model ? `${a.model.category || 'default'}/${a.model.name}` : $t('未配置模型'));
-    return `<article class="agent-card" data-tone="${toneOf(bindings[0]?.principal || ref(a))}" data-principals="${esc(bindings.map(b => b.principal).join(' '))}"><label class="agent-select"><input type="checkbox" data-select-agent="${esc(ref(a))}" ${selectedAgents.has(ref(a)) ? 'checked' : ''} ${agentBatchBusy ? 'disabled' : ''}><span class="visually-hidden">${$t('选择 {0}', [esc(a.name)])}</span></label><div class="card-head"><button type="button" class="agent-open" data-agent-detail="${esc(ref(a))}" aria-label="${$t('查看 {0} 的详情', [esc(a.name)])}"><span class="avatar" data-tone="${toneOf(bindings[0]?.principal || ref(a))}" aria-hidden="true">${esc(initialOf(a.name))}</span><span><h3>${esc(a.name)}</h3><small>${modelHtml}</small></span></button><span class="binding-indicator ${enabled ? 'bound' : ''}" title="${status}">${status}</span></div><p class="agent-live" aria-live="polite"></p><p class="agent-description">${esc(a.description || $t('尚未填写角色说明。'))}</p><div class="agent-capabilities"><span class="tag">${a.skills?.length || 0} Skills · ${a.mcps?.length || 0} MCP</span>${a.builtin_tools?.includes('resource_management') ? `<span class="tag good">${$t('内置资源管理')}</span>` : ''}</div><div class="card-actions"><button class="secondary" data-toggle-agent="${esc(ref(a))}" data-enable="${!enabled}" ${agentBatchBusy ? 'disabled' : ''}>${enabled ? $t('停用') : $t('启用')}</button><button class="secondary" data-edit-agent="${esc(ref(a))}">${$t('编辑角色')}</button>${binding ? `<button class="quiet" data-direct="${esc(binding.principal)}">${$t('发起私聊 ↗')}</button>` : ''}</div><details class="card-options"><summary>${$t('配置与管理')}</summary><div><button class="secondary" data-bind="${esc(ref(a))}">${$t('运行设置')}</button>${resourceActions('agent', a)}</div></details></article>`;
+    return `<article class="agent-card" data-tone="${toneOf(bindings[0]?.principal || ref(a))}" data-principals="${esc(bindings.map(b => b.principal).join(' '))}"><label class="agent-select"><input type="checkbox" data-select-agent="${esc(ref(a))}" ${selectedAgents.has(ref(a)) ? 'checked' : ''} ${agentBatchBusy ? 'disabled' : ''}><span class="visually-hidden">${$t('选择 {0}', [esc(a.name)])}</span></label><div class="card-head"><button type="button" class="agent-open" data-agent-detail="${esc(ref(a))}" aria-label="${$t('查看 {0} 的详情', [esc(a.name)])}"><span class="avatar" data-tone="${toneOf(bindings[0]?.principal || ref(a))}" aria-hidden="true">${esc(initialOf(a.name))}</span><span><h3 title="${esc(a.name)}">${esc(a.name)}</h3><small title="${esc(a.harness ? ref(a.harness) : (a.model ? `${a.model.category || 'default'}/${a.model.name}` : $t('未配置模型')))}">${modelHtml}</small></span></button><div class="card-status"><span class="binding-indicator ${enabled ? 'bound' : ''}" title="${status}">${status}</span><p class="agent-live" aria-live="polite"></p></div></div><p class="agent-description">${esc(a.description || $t('尚未填写角色说明。'))}</p><div class="agent-capabilities"><span class="tag">${a.skills?.length || 0} Skills · ${a.mcps?.length || 0} MCP</span>${a.builtin_tools?.includes('resource_management') ? `<span class="tag good">${$t('内置资源管理')}</span>` : ''}</div><div class="card-actions"><button class="secondary" data-toggle-agent="${esc(ref(a))}" data-enable="${!enabled}" ${agentBatchBusy ? 'disabled' : ''}>${enabled ? $t('停用') : $t('启用')}</button><button class="secondary" data-edit-agent="${esc(ref(a))}">${$t('编辑角色')}</button>${binding ? `<button class="quiet" data-direct="${esc(binding.principal)}">${$t('发起私聊 ↗')}</button>` : ''}</div><details class="card-options"><summary>${$t('配置与管理')}</summary><div><button class="secondary" data-bind="${esc(ref(a))}">${$t('运行设置')}</button>${resourceActions('agent', a)}</div></details></article>`;
   }).join('') || empty($t('创建你的第一位 Agent'), $t('先在资源库配置模型，再为 Agent 指定角色与能力。'));
   renderAgentSelection(); renderAgentPulse();
   $$('[data-select-agent]').forEach(b=>b.onchange=()=>{ b.checked ? selectedAgents.add(b.dataset.selectAgent) : selectedAgents.delete(b.dataset.selectAgent); renderAgentSelection(); });
@@ -987,7 +990,7 @@ function renderAgents() {
   window.AgtAgentDetail?.refresh();
 }
 function builtinFields(selected = []) {
-  const groups=[['resource_management',$t('资源管理'),$t('创建和修改资源、绑定 Agent 并启用或停用。不自动获得本机命令权限。')],['task_collaboration',$t('任务协作'),$t('委派可追踪任务、处理结果、安排依赖和并行策略。显式任务支持检查点等待。')],['local_execution',$t('本机命令 · 原生 Agent'),$t('允许执行 Bash，另需在运行设置开启本机执行。命令具有服务账号权限，工作目录不是沙箱；Codex 使用自己的执行权限。')]];
+  const groups=[['resource_management',$t('资源管理'),$t('创建和修改资源、绑定 Agent 并启用或停用。不自动获得本机命令权限。')],['task_collaboration',$t('任务协作'),$t('委派可追踪任务、处理结果、安排依赖和并行策略。显式任务支持检查点等待。')],['local_execution',$t('本机命令 · 原生 Agent'),$t('允许执行 Bash，另需在运行设置开启本机执行。命令具有服务账号权限，工作目录不是沙箱；外部 Harness 使用自己的执行权限。')]];
   return `<fieldset class="builtin-tools"><legend>${$t('框架内置工具')}</legend>${groups.map(([key,title,description])=>`<label><input type="checkbox" name="builtin_tools" value="${key}" ${selected.includes(key)?'checked':''}><span><strong>${title}</strong><small>${description}</small></span></label>`).join('')}<p class="form-note">${$t('Memory 默认可用：Agent 可查询自己的历史、保存带来源的主题摘要；全局运行设置可关闭。')}</p></fieldset>`;
 }
 async function showAgentEdit(reference) {
@@ -1009,7 +1012,7 @@ async function showAgentEdit(reference) {
       await tool('resource_write', { kind: 'agent', reference, create: false, expected_revision: agent.revision, data: { description: data.get('description'), ...executionData(data), prompt: data.get('prompt'), skills: data.getAll('skills'), mcps: data.getAll('mcps'), builtin_tools: data.getAll('builtin_tools') } });
       $('#modal').close(); await bootstrap(); notify($t('{0} 已更新，将在下一次运行生效。', [reference]));
     });
-  } catch (error) { if (generation === modalGeneration && $('#modal').open) { $('#modal-body').innerHTML = ''; modalError(error); } }
+  } catch (error) { if (generation === modalGeneration && $('#modal').open) { $('#modal-body').replaceChildren(); modalError(error); } }
 }
 function bindingFields(binding = {}) {
   return `<p class="form-note">${$t('模型步数默认不限，可在全局运行设置中调整；可随时停止讨论或停用 Agent。')}</p><div class="form-grid">${field($t('响应策略'), `<select name="policy">${options([['mentioned', $t('私聊 / 群内被提及')], ['all', $t('所有消息')], ['manual', $t('不自动回应')]], binding.policy || 'mentioned')}</select>`)}</div><div class="form-grid">${field($t('执行工作目录'), `<input name="cwd" value="${esc(binding.working_directory || state.boot.home)}" required>`)}</div>`;
@@ -1035,7 +1038,7 @@ async function ensurePrincipal(id, name) {
   if (!exists) { await tool('principal_create', { id, name, kind: 'agent' }); state.boot.principals.push({ id, name, kind: 'agent' }); }
 }
 function showAgent() {
-  dialog($t('创建一个新角色'), `<form id="modal-form"><div class="form-note">${$t('只创建你命名的新资源。支持 Chat Completions 和 Responses，按模型配置调用对应接口。')}</div><div class="form-grid">${field($t('资源名称 / 身份 ID'), `<input name="name" placeholder="${$t('如 researcher')}" pattern="[A-Za-z0-9][A-Za-z0-9_-]*" maxlength="60" required>`)}${field($t('显示说明'), `<input name="description" placeholder="${$t('如：负责事实核验与独立分析')}" maxlength="200">`)}</div>${executionFields()}<section class="prompt-source">${field($t('角色 Prompt'), `<select name="prompt_source">${options([['new',$t('新写一份')],['existing',$t('使用已有 Prompt')]],'new')}</select>`)}<div data-prompt-new>${field($t('Prompt 正文'), `<textarea name="prompt_text" required placeholder="${$t('你负责什么？如何与同伴沟通？何时应当停止或保持沉默？')}"></textarea>`, $t('保存为新的 Prompt 资源（名称-role），之后可在资源库中复用。'))}</div><div data-prompt-existing class="hidden">${field($t('选择 Prompt'), `<select name="prompt_ref" disabled>${options(items('prompt').map(p => [ref(p), ref(p) === 'default/lead' ? $t('lead · 内置团队负责人') : ref(p)]), items('prompt').some(p => ref(p) === 'default/lead') ? 'default/lead' : '')}</select>`, $t('直接引用共享正文；之后修改该 Prompt 会影响所有引用它的角色。'))}<p id="lead-prompt-hint" class="form-note hidden">${$t('内置 lead Prompt 熟悉框架的完整流程，通常配合下方的“资源管理”和“任务协作”一起使用。')}</p></div></section>${field($t('Skills（可选）'), checks(items('skill').map(s => [ref(s), s.name || s.package]), 'skills'))}${field($t('MCP（可选）'), checks(items('mcp').map(m => [ref(m), m.name]), 'mcps'))}${builtinFields()}${bindingFields()}<div id="setup-progress" class="progress"></div><div class="form-actions"><button class="primary" type="submit">${$t('创建并启用')}</button></div></form>`);
+  dialog($t('创建一个新角色'), `<form id="modal-form"><div class="form-note">${$t('只创建你命名的新资源。支持 Chat Completions、Responses、Anthropic Messages 和 Gemini，按模型配置调用对应接口。')}</div><div class="form-grid">${field($t('资源名称 / 身份 ID'), `<input name="name" placeholder="${$t('如 researcher')}" pattern="[A-Za-z0-9][A-Za-z0-9_-]*" maxlength="60" required>`)}${field($t('显示说明'), `<input name="description" placeholder="${$t('如：负责事实核验与独立分析')}" maxlength="200">`)}</div>${executionFields()}<section class="prompt-source">${field($t('角色 Prompt'), `<select name="prompt_source">${options([['new',$t('新写一份')],['existing',$t('使用已有 Prompt')]],'new')}</select>`)}<div data-prompt-new>${field($t('Prompt 正文'), `<textarea name="prompt_text" required placeholder="${$t('你负责什么？如何与同伴沟通？何时应当停止或保持沉默？')}"></textarea>`, $t('保存为新的 Prompt 资源（名称-role），之后可在资源库中复用。'))}</div><div data-prompt-existing class="hidden">${field($t('选择 Prompt'), `<select name="prompt_ref" disabled>${options(items('prompt').map(p => [ref(p), ref(p) === 'default/lead' ? $t('lead · 内置团队负责人') : ref(p)]), items('prompt').some(p => ref(p) === 'default/lead') ? 'default/lead' : '')}</select>`, $t('直接引用共享正文；之后修改该 Prompt 会影响所有引用它的角色。'))}<p id="lead-prompt-hint" class="form-note hidden">${$t('内置 lead Prompt 熟悉框架的完整流程，通常配合下方的“资源管理”和“任务协作”一起使用。')}</p></div></section>${field($t('Skills（可选）'), checks(items('skill').map(s => [ref(s), s.name || s.package]), 'skills'))}${field($t('MCP（可选）'), checks(items('mcp').map(m => [ref(m), m.name]), 'mcps'))}${builtinFields()}${bindingFields()}<div id="setup-progress" class="progress"></div><div class="form-actions"><button class="primary" type="submit">${$t('创建并启用')}</button></div></form>`);
   bindExecutionFields(); bindPromptSource();
   const done = new Set(); let lockedName = null;
   formHandler(async data => {
@@ -1090,7 +1093,8 @@ function bindResourceActions(container) {
     b.disabled = true; b.textContent = $t('检查中…');
     try {
       const result = await api('harness-test', {reference:b.dataset.harnessTest});
-      notify(result.authenticated ? $t('Codex 已连接，登录信息可用。未发起模型请求。') : result.requires_openai_auth === false ? $t('Codex 已连接，使用外部模型认证配置。未验证模型请求。') : $t('Codex 已连接，请先在服务器上登录 Codex。'));
+      const label = engineName(items('harness').find(h => ref(h) === b.dataset.harnessTest)?.engine || 'harness');
+      notify(result.authenticated ? $t('{0} 已连接，登录信息可用。未发起模型请求。', [label]) : result.requires_openai_auth === false ? $t('{0} 已连接，使用外部模型认证配置。未验证模型请求。', [label]) : $t('{0} 已连接，请先在本机完成该引擎登录。', [label]));
     } catch (e) { notify(errorText(e)); }
     finally { b.disabled = false; b.textContent = $t('检查连接'); }
   });
@@ -1139,7 +1143,7 @@ async function showResourceDetail(kind, reference) {
       button.innerHTML = expanded ? `${$t('收起')} <span aria-hidden="true">↑</span>` : `${$t('展开全文')} <span aria-hidden="true">↓</span>`;
       if (!expanded) $('.prompt-reader').scrollIntoView({ block: 'start' });
     };
-  } catch (error) { if (generation === modalGeneration && $('#modal').open) { $('#modal-body').innerHTML = ''; modalError(error); } }
+  } catch (error) { if (generation === modalGeneration && $('#modal').open) { $('#modal-body').replaceChildren(); modalError(error); } }
 }
 async function showResourceDelete(kind, reference) {
   dialog($t('删除 {0} · {1}', [labels[kind], reference]), `<p class="form-note">${$t('正在检查资源引用与删除条件…')}</p>`);
@@ -1150,14 +1154,38 @@ async function showResourceDelete(kind, reference) {
     $('#modal-body').innerHTML = `<form id="modal-form"><p class="form-note">${$t('确认删除以下资源？删除后无法在 Web 撤销。此操作不会删除其他共享资源或聊天历史。')}</p><ul>${plan.items.map(item => `<li>${esc(item)}</li>`).join('')}</ul><div class="form-actions"><button id="cancel-resource-delete" class="secondary" type="button">${$t('取消')}</button><button class="primary" type="submit">${$t('确认删除')}</button></div></form>`;
     $('#cancel-resource-delete').onclick = closeModal;
     formHandler(async () => { await api('resource', { action: 'delete', kind, reference, confirm: plan.items }); $('#modal').close(); await bootstrap(); notify($t('{0} {1} 已删除。', [labels[kind], reference])); });
-  } catch (error) { if (generation === modalGeneration && $('#modal').open) { $('#modal-body').innerHTML = ''; modalError(error); } }
+  } catch (error) { if (generation === modalGeneration && $('#modal').open) { $('#modal-body').replaceChildren(); modalError(error); } }
 }
 function renderResources() {
-  $('#resource-tabs').innerHTML = Object.entries(labels).filter(([k]) => k !== 'agent').map(([k, label]) => `<button data-kind="${k}" class="${k === state.resourceKind ? 'active' : ''}">${label} <small>${items(k).length}</small></button>`).join('');
+  const searchInput = $('#resource-search');
+  if (searchInput && !searchInput.dataset.bound) {
+    searchInput.dataset.bound = 'true';
+    searchInput.addEventListener('input', () => renderResources());
+  }
+  $('#resource-tabs').innerHTML = Object.entries(labels).filter(([k]) => k !== 'agent').map(([k, label]) => `<button type="button" data-kind="${k}" class="${k === state.resourceKind ? 'active' : ''}">${label} <small>${items(k).length}</small></button>`).join('');
   $$('[data-kind]').forEach(b => b.onclick = () => { state.resourceKind = b.dataset.kind; renderResources(); });
   const kind = state.resourceKind;
-  const rows = items(kind);
-  $('#resources').innerHTML = (kind === 'model' ? `<div class="resource-info warning">${$t('支持 Chat Completions 和 Responses；请选择 Provider 实际支持的接口。')}</div>` : '') + (rows.map(r => `<div class="resource-row"><div class="resource-name"><strong>${esc(r.skill || r.name || r.package)}</strong><p>${esc(r.category || 'default')}</p></div><p class="resource-description">${esc((kind === 'harness' ? `${engineName(r.engine)} · ${r.working_directory}` : r.model) || r.base_url || r.description || (kind === 'prompt' ? $t('点击查看完整 Prompt 正文') : r.target || $t('点击查看资源详情')))}${r.api_format || r.api_key_configured !== undefined ? `<br><span class="tag good">${esc(r.api_format || (r.api_key_configured ? $t('密钥已配置') : $t('未配置密钥')))}</span>` : ''}</p><div class="resource-actions">${resourceActions(kind, r)}</div></div>`).join('') || empty($t('资源库还是空的'), $t('创建一个资源，或启动时指定已有的 --home。')));
+  const query = (searchInput?.value || '').trim().toLowerCase();
+  const allRows = items(kind);
+  const rows = query ? allRows.filter(r => `${r.skill || r.name || r.package || ''} ${r.category || 'default'} ${r.model || ''} ${r.base_url || ''} ${r.description || ''} ${r.target || ''} ${r.engine || ''}`.toLowerCase().includes(query)) : allRows;
+  const rowHtml = r => {
+    const reference = esc(ref(r));
+    const title = r.skill || r.name || r.package;
+    const category = r.category || 'default';
+    const summary = kind === 'harness'
+      ? (r.working_directory || r.description || $t('点击查看资源详情'))
+      : (r.model || r.base_url || r.description || (kind === 'prompt' ? $t('点击查看完整 Prompt 正文') : r.target || $t('点击查看资源详情')));
+    const pills = [];
+    if (kind === 'harness' && r.engine) pills.push(`<span class="engine-pill">${esc(engineName(r.engine))}</span>`);
+    if (r.api_format) pills.push(`<span class="tag">${esc(r.api_format)}</span>`);
+    if (r.api_key_configured !== undefined) pills.push(`<span class="tag ${r.api_key_configured ? 'good' : 'warn'}">${r.api_key_configured ? $t('密钥已配置') : $t('未配置密钥')}</span>`);
+    return `<div class="resource-row"><button type="button" class="resource-row-main" data-resource-read="${reference}" data-resource-type="${kind}" aria-label="${$t('查看 {0}', [esc(title)])}"><span class="resource-row-head"><strong>${esc(title)}</strong><code class="resource-cat">${esc(category)}</code></span><span class="resource-row-meta"><span class="resource-description">${esc(summary)}</span>${pills.join('')}</span></button><div class="resource-actions">${resourceActions(kind, r)}</div></div>`;
+  };
+  const info = kind === 'model' ? `<div class="resource-info">${$t('支持 Chat Completions、Responses、Anthropic Messages 和 Gemini；请选择 Provider 实际支持的接口。')}</div>` : '';
+  const fallbackEmpty = query
+    ? empty($t('没有匹配的资源'), $t('尝试更换关键词或清空搜索条件。'))
+    : empty($t('资源库还是空的'), $t('创建一个资源，或启动时指定已有的 --home。'));
+  $('#resources').innerHTML = info + (rows.map(rowHtml).join('') || fallbackEmpty);
   bindResourceActions($('#resources'));
   const diagnostics = state.boot.resources[kind]?.diagnostics;
   if (diagnostics?.length) $('#resources').insertAdjacentHTML('beforeend', `<p class="resource-info warning">${$t('有 {0} 个资源读取异常。请在终端检查 agt {1} list；未显示的配置可能不可用。', [diagnostics.length, esc(kind)])}</p>`);
@@ -1234,9 +1262,10 @@ function switchPage(page) {
   const previous = state.page; state.page = page;
   $$('.page').forEach(p => p.classList.toggle('hidden', p.id !== `page-${page}`));
   $$('.nav').forEach(b => { b.classList.toggle('active', b.dataset.page === page); if (b.dataset.page === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
-  $('#page-label').textContent = { chat: $t('会话空间'), observer: $t('Agent 会话'), agents: $t('Agent 团队'), resources: $t('资源库'), settings: $t('运行设置'), interactions: $t('交互观察') }[page];
+  $('#page-label').textContent = { chat: $t('会话空间'), observer: $t('Agent 会话'), agents: $t('Agent 团队'), resources: $t('资源库'), settings: $t('运行设置'), interactions: $t('交互观察'), usage: $t('Token 用量') }[page];
   if (previous === 'interactions') window.AgtInteractions?.close();
   if (page === 'interactions') window.AgtInteractions?.open();
+  if (page === 'usage') window.AgtUsage?.open();
   if (page === 'settings') window.AgtSettings?.open();
   if (['chat', 'observer'].includes(page)) {
     const observer = page === 'observer';
@@ -1249,7 +1278,7 @@ function switchPage(page) {
     if (!choosingIdentity) conversations().then(activity).catch(e => notify(errorText(e),true));
   }
 }
-function help() { dialog($t('从这里开始你的实验'), `<div class="guide"><button type="button" class="secondary guide-onboarding" id="reopen-onboarding">${$t('打开「开始使用」指引')}</button><p>${$t('这是通用的多 Agent 工作台。讨论、审查、博弈，都是同一套会话能力的用法。')}</p><ol><li><strong>${$t('准备模型。')}</strong>${$t('资源库会读取启动时的 home。支持已有的 Chat Completions / Responses 模型，请确认配置与 Provider 接口一致。')}</li><li><strong>${$t('创建角色。')}</strong>${$t('在 Agent 团队中设置角色 Prompt、模型、挂载资源和响应策略。')}</li><li><strong>${$t('建立会话。')}</strong>${$t('私聊选一人，群聊选多人。输入 @ 选择需要回应的成员，@all 提及所有人。')}</li><li><strong>${$t('发送与回复。')}</strong>${$t('默认发送后自动回复，会调用模型。可暂停后续回复，或关闭自动回复只保存消息；需要时点击「继续回复」。')}</li><li><strong>${$t('观察与推进。')}</strong>${$t('进入“Agent 会话”选择 Agent，只读查看其对话；“会话空间”始终使用你自己的身份。点击消息投递或运行条目检查错误。')}</li></ol><h3>${$t('几个重要边界')}</h3><p>${$t('界面是可信主机管理工具。观察身份不是多用户登录。阶段仍由你组织，没有游戏专属逻辑。自动消息不限制深度；每位 Agent 的回复额度由全局运行设置决定，新用户输入可重置。关闭服务可能中断调用；不要盲目重放结果不确定的操作。')}</p><h3>${$t('资源目录')}</h3><p>${esc(state.boot.home)}</p></div>`);
+function help() { dialog($t('从这里开始你的实验'), `<div class="guide"><button type="button" class="secondary guide-onboarding" id="reopen-onboarding">${$t('打开「开始使用」指引')}</button><p>${$t('这是通用的多 Agent 工作台。讨论、审查、博弈，都是同一套会话能力的用法。')}</p><ol><li><strong>${$t('准备模型。')}</strong>${$t('资源库会读取启动时的 home。支持 Chat Completions、Responses、Anthropic Messages 和 Gemini 模型，请确认配置与 Provider 接口一致。')}</li><li><strong>${$t('创建角色。')}</strong>${$t('在 Agent 团队中设置角色 Prompt、模型、挂载资源和响应策略。')}</li><li><strong>${$t('建立会话。')}</strong>${$t('私聊选一人，群聊选多人。输入 @ 选择需要回应的成员，@all 提及所有人。')}</li><li><strong>${$t('发送与回复。')}</strong>${$t('默认发送后自动回复，会调用模型。可暂停后续回复，或关闭自动回复只保存消息；需要时点击「继续回复」。')}</li><li><strong>${$t('观察与推进。')}</strong>${$t('进入“Agent 会话”选择 Agent，只读查看其对话；“会话空间”始终使用你自己的身份。点击消息投递或运行条目检查错误。')}</li></ol><h3>${$t('几个重要边界')}</h3><p>${$t('界面是可信主机管理工具。观察身份不是多用户登录。阶段仍由你组织，没有游戏专属逻辑。自动消息不限制深度；每位 Agent 的回复额度由全局运行设置决定，新用户输入可重置。关闭服务可能中断调用；不要盲目重放结果不确定的操作。')}</p><h3>${$t('资源目录')}</h3><p>${esc(state.boot.home)}</p></div>`);
   $('#reopen-onboarding').onclick = () => {
     AgtOnboarding.reopen(); closeModal(); switchPage('chat');
     if (state.conversation) clearConversation(); else renderMessages();
@@ -1265,6 +1294,19 @@ $('#disable-agents').onclick = () => changeAgentEnabled(selectedAgents,false);
 $('#help').onclick = help; $('#new-agent').onclick = showAgent; $('#new-resource').onclick = showResource;
 $('#theme-select').value = AgtTheme.get();
 $('#theme-select').onchange = event => AgtTheme.set(event.target.value);
+const topbarPrefs = $('.topbar-prefs');
+if (topbarPrefs) {
+  document.addEventListener('pointerdown', event => {
+    if (topbarPrefs.open && !topbarPrefs.contains(event.target)) topbarPrefs.open = false;
+  });
+  topbarPrefs.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && topbarPrefs.open) {
+      event.stopPropagation();
+      topbarPrefs.open = false;
+      topbarPrefs.querySelector('summary')?.focus();
+    }
+  });
+}
 $('#new-chat').onclick = showNewChat; $('#execute').onclick = showReplyControls;
 $('#auto-reply').onchange = () => { $('#compose-hint').textContent = $('#auto-reply').checked ? $t('会调用模型 · Ctrl / ⌘ + Enter 发送') : $t('仅保存消息 · 可稍后点击「继续回复」'); };
 $('#pause-reply').onclick = async () => {
@@ -1282,6 +1324,7 @@ $('#search').oninput = () => { closeConversationMenu(); renderConversations(); }
 $('#clear-search').onclick = () => { $('#search').value=''; renderConversations(); $('#search').focus(); };
 $('#back-to-conversations').onclick = () => { document.body.classList.remove('mobile-chat-open'); layoutPreferences.conversations=false; renderLayout(); $('#search').focus({preventScroll:true}); };
 function resizeComposer() {
+  if (CSS.supports?.('field-sizing', 'content')) return;
   const input = $('#message-body');
   if (!input || !input.getClientRects().length) return;
   input.style.height = 'auto'; input.style.height = Math.min(152, Math.max(56,input.scrollHeight)) + 'px';
@@ -1358,6 +1401,7 @@ function queueRefresh(directory = false) {
       if (directoryPending) { directoryPending = false; await bootstrap(); }
       await activity();
       if (state.page === 'interactions') await window.AgtInteractions?.refresh();
+      if (state.page === 'usage') await window.AgtUsage?.refresh();
       if (['chat', 'observer'].includes(state.page)) { await conversations(); await messages(); }
     } catch (e) { $('#connection').textContent = $t('同步失败'); if (e.code === 'unauthorized') notify(errorText(e), true); }
     finally { state.polling = false; if (refreshPending) queueRefresh(); }
@@ -1509,7 +1553,7 @@ function closeCommandPanel(restoreFocus = false) {
   document.body.classList.remove('command-panel-open');
   $('#chat-commands').setAttribute('aria-expanded','false');
   $('#chat-tasks').setAttribute('aria-expanded','false');
-  $('#command-panel-body').innerHTML='';
+  $('#command-panel-body').replaceChildren();
   const mode = $('#command-panel').dataset.mode;
   if (restoreFocus) (mode === 'run' ? document.querySelector(`[data-thread-run="${CSS.escape($('#command-panel').dataset.run || '')}"] > summary`) || $('#message-body') : $(mode === 'approvals' ? '#ix-approvals' : mode === 'tasks' ? '#chat-tasks' : '#chat-commands')).focus();
   commandPanelHome.append($('#command-panel'));
@@ -1587,7 +1631,7 @@ async function showChatRuntime(kind) {
     if(generation!==commandGeneration || $('#command-panel').classList.contains('hidden'))return;
     $('#command-panel-body').innerHTML=`<p class="form-note">${$t('按 Agent 分别显示。最近执行模型来自后端返回值，可能与修改后的配置不同；没有记录时不推测。')}</p>${result.agents.map(a=>`<section class="command-agent"><div class="card-head"><strong>${esc(nameOf(a.principal))}</strong><span class="engine-pill">${a.engine==='native'?$t('AGT 内置'):esc(engineName(a.engine))}</span></div><dl class="resource-details"><dt>${$t('启用状态')}</dt><dd>${a.enabled?$t('已启用'):$t('已停用')}</dd><dt>${$t('配置模型')}</dt><dd>${esc(a.configured_model || $t('沿用外部引擎默认配置'))}</dd><dt>${$t('最近执行模型')}</dt><dd>${esc(a.last_run?.reported_model || $t('后端尚未报告'))}</dd><dt>${$t('最近执行')}</dt><dd>${esc(a.last_run ? stateNames[a.last_run.state] || a.last_run.state : $t('暂无记录'))}</dd>${a.harness?`<dt>Harness</dt><dd>${esc(a.harness)}</dd>`:''}</dl>${a.harness?`<button class="secondary" type="button" data-command-harness="${esc(a.harness)}">${$t('编辑共享环境…')}</button><p class="form-note">${$t('修改默认配置只影响新会话；已有会话保留配置快照。')}</p>`:''}</section>`).join('') || `<p class="form-note">${$t('本会话暂无已配置运行设置的 Agent。')}</p>`}`;
     $$('[data-command-harness]').forEach(b=>b.onclick=()=>showHarnessEdit(b.dataset.commandHarness));
-  } catch(e) {if(generation===commandGeneration && !$('#command-panel').classList.contains('hidden')){$('#command-panel-body').innerHTML='';commandPanelError(e);}}
+  } catch(e) {if(generation===commandGeneration && !$('#command-panel').classList.contains('hidden')){$('#command-panel-body').replaceChildren();commandPanelError(e);}}
 }
 
 async function showHarnessCommand(kind) {

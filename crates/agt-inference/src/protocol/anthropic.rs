@@ -193,9 +193,43 @@ fn assistant_blocks(message: &Value) -> Result<Vec<Value>> {
     Ok(blocks)
 }
 
+fn parse_anthropic_usage(usage: &Value) -> Option<agt_core::TokenUsage> {
+    let raw_input = usage["input_tokens"].as_u64();
+    let cache_write = usage["cache_creation_input_tokens"].as_u64();
+    let cached = usage["cache_read_input_tokens"].as_u64();
+    let output = usage["output_tokens"].as_u64();
+    let input = if raw_input.is_some() || cache_write.is_some() || cached.is_some() {
+        raw_input
+            .unwrap_or(0)
+            .checked_add(cache_write.unwrap_or(0))
+            .and_then(|n| n.checked_add(cached.unwrap_or(0)))
+    } else {
+        None
+    };
+    let (total, quality) = match (input, output) {
+        (Some(i), Some(o)) => match i.checked_add(o).filter(|n| *n > 0) {
+            Some(sum) => (Some(sum), Some(agt_core::UsageQuality::Derived)),
+            None => (None, Some(agt_core::UsageQuality::Missing)),
+        },
+        _ => (None, Some(agt_core::UsageQuality::Missing)),
+    };
+    let parsed = agt_core::TokenUsage {
+        input,
+        output,
+        cached,
+        cache_write,
+        reasoning: None,
+        total,
+        quality,
+    };
+    (!parsed.is_empty()).then_some(parsed)
+}
+
 /// A complete response's content blocks to the internal assistant message.
 fn finish(blocks: Vec<Value>, stop: Option<&str>, usage: &Value) -> Result<Value> {
+    let parsed = parse_anthropic_usage(usage);
     if !matches!(stop, Some("end_turn" | "tool_use" | "stop_sequence")) {
+        crate::model::set_error_usage(parsed);
         return Err(incomplete());
     }
     let mut content = String::new();
@@ -206,21 +240,20 @@ fn finish(blocks: Vec<Value>, stop: Option<&str>, usage: &Value) -> Result<Value
             Some("tool_use") => calls.push(json!({"type":"function","id":block["id"],
                 "function":{"name":block["name"],"arguments":block["input"].to_string()}})),
             Some("thinking" | "redacted_thinking") => {}
-            _ => return Err(incomplete()),
+            _ => {
+                crate::model::set_error_usage(parsed);
+                return Err(incomplete());
+            }
         }
     }
     let mut message = assistant(content, calls);
     message["_anthropic_content"] = json!(blocks);
-    let total = [
-        "input_tokens",
-        "cache_creation_input_tokens",
-        "cache_read_input_tokens",
-        "output_tokens",
-    ]
-    .iter()
-    .filter_map(|k| usage[*k].as_u64())
-    .sum::<u64>();
-    Ok(set_total_tokens(message, total))
+    if let Some(parsed) = parsed {
+        let total = parsed.total.unwrap_or(0);
+        message = crate::model::set_usage(message, &parsed);
+        return Ok(set_total_tokens(message, total));
+    }
+    Ok(message)
 }
 
 #[derive(Default)]
@@ -348,6 +381,14 @@ impl StreamDecoder for Stream {
 
     fn context_rejected(&self, event: &Value) -> bool {
         rejected(event)
+    }
+
+    fn partial_usage(&self) -> Option<agt_core::TokenUsage> {
+        let mut usage = parse_anthropic_usage(&Value::Object(self.usage.clone()))?;
+        // Mid-stream Anthropic snapshots may have incomplete cumulative output; never report as complete total.
+        usage.total = None;
+        usage.quality = Some(agt_core::UsageQuality::Missing);
+        Some(usage)
     }
 }
 

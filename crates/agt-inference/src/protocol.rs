@@ -48,6 +48,10 @@ pub(crate) trait StreamDecoder {
     fn context_rejected(&self, event: &Value) -> bool {
         crate::model::context_rejected(event)
     }
+    /// Best-effort usage observed so far if the stream ends in error or disconnects.
+    fn partial_usage(&self) -> Option<agt_core::TokenUsage> {
+        None
+    }
 }
 
 pub(crate) fn select(format: &ModelApiFormat) -> Box<dyn Protocol> {

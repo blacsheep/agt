@@ -46,6 +46,19 @@ fn read_events(
     stall: Duration,
     progress: &mut dyn FnMut(ModelEvent<'_>) -> Result<()>,
 ) -> Result<Value> {
+    let result = read_events_inner(input, decoder.as_mut(), stall, progress);
+    if result.is_err() {
+        crate::model::set_error_usage(decoder.partial_usage());
+    }
+    result
+}
+
+fn read_events_inner(
+    input: impl Read,
+    decoder: &mut dyn crate::protocol::StreamDecoder,
+    stall: Duration,
+    progress: &mut dyn FnMut(ModelEvent<'_>) -> Result<()>,
+) -> Result<Value> {
     let last_output = Cell::new(None::<Instant>);
     let progress = &mut |event: ModelEvent<'_>| {
         match event {
@@ -74,7 +87,7 @@ fn read_events(
             // A last event may end at EOF without its blank line.
             if !data.is_empty() {
                 let event = std::mem::take(&mut data);
-                if let Some(message) = handle(&event, decoder.as_mut(), progress)? {
+                if let Some(message) = handle(&event, decoder, progress)? {
                     return Ok(message);
                 }
             }
@@ -102,7 +115,7 @@ fn read_events(
         if event == "[DONE]" {
             return decoder.finish(true);
         }
-        if let Some(message) = handle(&event, decoder.as_mut(), progress)? {
+        if let Some(message) = handle(&event, decoder, progress)? {
             return Ok(message);
         }
     }
@@ -227,6 +240,29 @@ mod tests {
         assert_eq!(value["_agt_total_tokens"], 7);
         assert_eq!(value["_responses_output"], output);
         assert_eq!(value["tool_calls"][0]["id"], "c");
+    }
+    #[test]
+    fn responses_incomplete_preserves_error_usage_and_attach_strips_spoofed_keys() {
+        crate::model::clear_error_usage();
+        let input = frame(json!({
+            "type": "response.incomplete",
+            "response": {"usage": {"input_tokens": 1000, "output_tokens": 500, "total_tokens": 1500}}
+        }));
+        let err = read(input.as_bytes(), true, SECS_60, &mut |_| Ok(())).unwrap_err();
+        assert!(matches!(err, RuntimeError::Model(_)));
+        let err_usage = crate::model::take_error_usage().expect("incomplete usage captured");
+        assert_eq!(err_usage.total, Some(1500));
+        assert_eq!(err_usage.quality, Some(agt_core::UsageQuality::Exact));
+
+        let spoofed = json!({
+            "role": "assistant",
+            "content": "hi",
+            "_agt_total_tokens": 999999,
+            "_agt_usage": {"total": 999999}
+        });
+        let cleaned = crate::model::attach_usage(spoofed, &Value::Null, false);
+        assert!(cleaned.get("_agt_total_tokens").is_none());
+        assert!(cleaned.get("_agt_usage").is_none());
     }
     #[test]
     fn truncated_refused_and_canceled_streams_do_not_produce_a_message() {

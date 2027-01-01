@@ -2,7 +2,7 @@
 window.AgtPalette = (() => {
   const dialog = document.querySelector('#palette'), input = document.querySelector('#palette-input'), list = document.querySelector('#palette-list');
   let entries = [], index = 0;
-  const pages = [['chat', $t('会话空间'), $t('聊天、群聊与私聊')], ['agents', $t('Agent 团队'), $t('创建、编辑和启停 Agent')], ['observer', $t('Agent 会话'), $t('只读查看 Agent 的对话')], ['interactions', $t('交互观察'), $t('协作网络与消息流')], ['resources', $t('资源库'), $t('模型、Prompt、Skills、MCP')], ['settings', $t('运行设置'), $t('调度、权限、记忆与本机执行')]];
+  const pages = [['chat', $t('会话空间'), $t('聊天、群聊与私聊')], ['agents', $t('Agent 团队'), $t('创建、编辑和启停 Agent')], ['observer', $t('Agent 会话'), $t('只读查看 Agent 的对话')], ['interactions', $t('交互观察'), $t('协作网络与消息流')], ['usage', $t('Token 用量'), $t('按 Agent 查看执行、自动判断与压缩消耗')], ['resources', $t('资源库'), $t('模型、Prompt、Skills、MCP')], ['settings', $t('运行设置'), $t('调度、权限、记忆与本机执行')]];
   const icon = { page: '◧', chat: '#', direct: '@', action: '›', agent: '✦' };
 
   function collect() {
@@ -100,7 +100,15 @@ window.AgtPalette = (() => {
       if (entries.length) { index = (index + (event.key === 'ArrowDown' ? 1 : -1) + entries.length) % entries.length; highlight(); }
     } else if (event.key === 'Enter') { event.preventDefault(); choose(index); }
   });
-  dialog.addEventListener('click', event => { if (event.target === dialog) close(); });
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const outside = event => {
+      const r = dialog.getBoundingClientRect();
+      return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    dialog.addEventListener('pointerdown', event => { pressedOutside = outside(event); });
+    dialog.addEventListener('pointerup', event => { if (pressedOutside && outside(event)) close(); });
+  }
   document.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !event.isComposing) {
       if (dialog.open) { event.preventDefault(); close(); return; }

@@ -90,8 +90,18 @@ impl NativeRun<'_, '_> {
             };
             let split = crate::context::recent_start(messages, 2, keep);
             let recent = &messages[split..];
+            let mut recorder = {
+                let mut meta = crate::token_usage::UsageMeta::for_run(
+                    self.record,
+                    "native",
+                    "native",
+                    agt_core::UsagePurpose::Compaction,
+                );
+                meta.run_call_id = Some(call.id);
+                crate::token_usage::UsageRecorder::new(&self.runtime.home, self.runtime.model, meta)
+            };
             let mut result = crate::context::summarize(
-                self.runtime.model,
+                &mut recorder,
                 &self.agent,
                 "",
                 &crate::context::transcript_data(
@@ -174,8 +184,20 @@ impl NativeRun<'_, '_> {
             "waiting",
         )?;
         let response = (|| {
-            let message = crate::model::complete_with_progress(
+            let mut meta = crate::token_usage::UsageMeta::for_run(
+                self.record,
+                "native",
+                "native",
+                agt_core::UsagePurpose::Execution,
+            );
+            meta.run_call_id = Some(model_call.id);
+            let mut recorder = crate::token_usage::UsageRecorder::new(
+                &self.runtime.home,
                 self.runtime.model,
+                meta,
+            );
+            let message = crate::model::complete_with_progress(
+                &mut recorder,
                 &self.agent,
                 &self.transcript.messages,
                 &self.tools.schemas,

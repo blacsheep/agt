@@ -69,6 +69,46 @@ impl HarnessRun<'_> {
                 }
             })
         };
+        let submitted = record
+            .execution
+            .as_ref()
+            .is_some_and(|e| e["submitted"] == true);
+        if submitted {
+            let now_ts = crate::schedule_store::now_ms();
+            let outcome = if result.is_ok() {
+                agt_core::UsageOutcome::Succeeded
+            } else if matches!(
+                result,
+                Err(RuntimeError::Canceled | RuntimeError::Stopped(_))
+            ) {
+                agt_core::UsageOutcome::Canceled
+            } else {
+                agt_core::UsageOutcome::Failed
+            };
+            let mut usage_meta = crate::token_usage::UsageMeta::for_run(
+                record,
+                harness.engine.clone(),
+                harness.engine.clone(),
+                agt_core::UsagePurpose::Mixed,
+            );
+            usage_meta.unit_kind = "turn";
+            usage_meta.session_scope = Some(scope.clone());
+            usage_meta.run_call_id = Some(invocation.id);
+            crate::token_usage::record_attempt(
+                home,
+                &usage_meta,
+                crate::token_usage::UsageAttempt {
+                    attempt_no: 1,
+                    started_ms: invocation.started_at as i64,
+                    finished_ms: now_ts,
+                    model_agent: None,
+                    usage: None,
+                    source: agt_core::UsageSource::Unavailable,
+                    outcome,
+                    error_code: None,
+                },
+            );
+        }
         invocation.finish(
             if result.is_ok() {
                 crate::CallState::Succeeded

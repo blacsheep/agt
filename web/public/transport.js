@@ -22,7 +22,11 @@ window.agtFetch = (() => {
     if (options.signal?.aborted) stop();
     const encoder = new TextEncoder();
     const read = async () => {
-      while (!queue.length && !done && !failure) await new Promise(resolve => { wake = resolve; });
+      while (!queue.length && !done && !failure) {
+        const deferred = Promise.withResolvers();
+        wake = deferred.resolve;
+        await deferred.promise;
+      }
       if (queue.length) return {done: false, value: encoder.encode(queue.shift())};
       if (failure) throw failure;
       return {done: true, value: undefined};

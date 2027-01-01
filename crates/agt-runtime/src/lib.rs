@@ -31,6 +31,7 @@ mod scheduler;
 mod store;
 mod termination;
 mod timers;
+pub mod token_usage;
 pub use termination::Termination;
 pub mod work;
 pub use audit::{CallRecord, CallState};

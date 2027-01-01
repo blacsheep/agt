@@ -264,22 +264,133 @@ impl ModelClient for ChatCompletions {
     }
 }
 
-// Host-only accounting. Runtime consumes/removes this before appending to history.
-pub fn attach_usage(message: Value, usage: &Value, responses: bool) -> Value {
-    let total = usage["total_tokens"].as_u64().or_else(|| {
-        let (input, output) = if responses {
-            ("input_tokens", "output_tokens")
-        } else {
-            ("prompt_tokens", "completion_tokens")
-        };
-        Some(
-            usage[input]
-                .as_u64()?
-                .saturating_add(usage[output].as_u64()?),
+thread_local! {
+    static LAST_ERROR_USAGE: std::cell::RefCell<Option<agt_core::TokenUsage>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Clear any stale usage attached to a previous failed request on this thread.
+pub fn clear_error_usage() {
+    LAST_ERROR_USAGE.with(|slot| *slot.borrow_mut() = None);
+}
+
+/// Save usage observed during a failed or incomplete request on this thread.
+/// Never lets a partial/missing snapshot overwrite an already-recorded total.
+pub fn set_error_usage(usage: Option<agt_core::TokenUsage>) {
+    if let Some(u) = usage
+        && !u.is_empty()
+    {
+        LAST_ERROR_USAGE.with(|slot| {
+            let mut current = slot.borrow_mut();
+            let incoming_has_total = u.total.is_some();
+            let existing_has_total = current.as_ref().is_some_and(|e| e.total.is_some());
+            if incoming_has_total || !existing_has_total {
+                *current = Some(u);
+            }
+        });
+    }
+}
+
+/// Take usage observed during the most recent failed request on this thread.
+pub fn take_error_usage() -> Option<agt_core::TokenUsage> {
+    LAST_ERROR_USAGE.with(|slot| slot.borrow_mut().take())
+}
+
+/// Strip host-only accounting keys that must never be trusted from an upstream provider response.
+pub fn strip_reserved_usage(message: &mut Value) {
+    if let Some(obj) = message.as_object_mut() {
+        obj.remove("_agt_usage");
+        obj.remove("_agt_total_tokens");
+    }
+}
+
+pub(crate) fn parse_openai_usage(usage: &Value, responses: bool) -> Option<agt_core::TokenUsage> {
+    if usage.is_null() || !usage.is_object() {
+        return None;
+    }
+    let (input_key, output_key, cached_container, reasoning_container) = if responses {
+        (
+            "input_tokens",
+            "output_tokens",
+            "input_tokens_details",
+            "output_tokens_details",
         )
-    });
-    // Ignore nonsensical zero totals; cached input is already included in input/total.
-    set_total_tokens(message, total.unwrap_or(0))
+    } else {
+        (
+            "prompt_tokens",
+            "completion_tokens",
+            "prompt_tokens_details",
+            "completion_tokens_details",
+        )
+    };
+    let input = usage[input_key].as_u64();
+    let output = usage[output_key].as_u64();
+    let cached = usage[cached_container]["cached_tokens"].as_u64();
+    let reasoning = usage[reasoning_container]["reasoning_tokens"].as_u64();
+    let (total, quality) = if let Some(reported) = usage["total_tokens"].as_u64().filter(|n| *n > 0)
+    {
+        (Some(reported), Some(agt_core::UsageQuality::Exact))
+    } else if let (Some(i), Some(o)) = (input, output) {
+        match i.checked_add(o).filter(|n| *n > 0) {
+            Some(sum) => (Some(sum), Some(agt_core::UsageQuality::Derived)),
+            None => (None, Some(agt_core::UsageQuality::Missing)),
+        }
+    } else {
+        (None, Some(agt_core::UsageQuality::Missing))
+    };
+    let parsed = agt_core::TokenUsage {
+        input,
+        output,
+        cached,
+        cache_write: None,
+        reasoning,
+        total,
+        quality,
+    };
+    (!parsed.is_empty()).then_some(parsed)
+}
+
+// Host-only accounting. Runtime consumes/removes these before appending to history.
+pub fn attach_usage(mut message: Value, usage: &Value, responses: bool) -> Value {
+    // Always discard any upstream fields sharing our reserved internal names first.
+    strip_reserved_usage(&mut message);
+    let Some(parsed) = parse_openai_usage(usage, responses) else {
+        return message;
+    };
+    let total = parsed.total.unwrap_or(0);
+    let message = set_usage(message, &parsed);
+    set_total_tokens(message, total)
+}
+
+/// Attach normalized token usage metadata for host-side accounting only.
+pub fn set_usage(mut message: Value, usage: &agt_core::TokenUsage) -> Value {
+    if !usage.is_empty()
+        && let Ok(encoded) = serde_json::to_value(usage)
+    {
+        message["_agt_usage"] = encoded;
+    }
+    message
+}
+
+/// Extract and remove host-only usage metadata so it never leaks into model history.
+pub fn take_usage(message: &mut Value) -> (Option<u64>, Option<agt_core::TokenUsage>) {
+    let total = message
+        .as_object_mut()
+        .and_then(|m| m.remove("_agt_total_tokens"))
+        .and_then(|v| v.as_u64());
+    let usage = message
+        .as_object_mut()
+        .and_then(|m| m.remove("_agt_usage"))
+        .and_then(|v| serde_json::from_value::<agt_core::TokenUsage>(v).ok())
+        .or_else(|| {
+            total
+                .filter(|n| *n > 0)
+                .map(agt_core::TokenUsage::from_total)
+        });
+    (
+        total.or_else(|| usage.as_ref().and_then(|u| u.total)),
+        usage,
+    )
 }
 
 /// Record the provider's token count for this step; zero means unknown.
@@ -346,6 +457,40 @@ mod usage_tests {
                     .is_none()
             );
         }
+    }
+
+    #[test]
+    fn partial_error_usage_never_overwrites_recorded_total() {
+        clear_error_usage();
+        set_error_usage(Some(agt_core::TokenUsage {
+            input: Some(1000),
+            output: Some(500),
+            total: Some(1500),
+            quality: Some(agt_core::UsageQuality::Derived),
+            ..Default::default()
+        }));
+        set_error_usage(Some(agt_core::TokenUsage {
+            input: Some(1000),
+            output: Some(1),
+            total: None,
+            quality: Some(agt_core::UsageQuality::Missing),
+            ..Default::default()
+        }));
+        let saved = take_error_usage().expect("recorded total kept");
+        assert_eq!(saved.total, Some(1500));
+        assert_eq!(saved.quality, Some(agt_core::UsageQuality::Derived));
+
+        clear_error_usage();
+        let err = crate::protocol::select(&agt_model::ModelApiFormat::Gemini)
+            .message(&json!({
+                "candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "cut"}]}}],
+                "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 50, "totalTokenCount": 150}
+            }))
+            .unwrap_err();
+        assert!(matches!(err, RuntimeError::Model(_)));
+        let gem = take_error_usage().expect("Gemini MAX_TOKENS total kept");
+        assert_eq!(gem.total, Some(150));
+        assert_eq!(gem.quality, Some(agt_core::UsageQuality::Exact));
     }
 }
 

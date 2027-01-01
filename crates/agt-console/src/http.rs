@@ -329,6 +329,33 @@ async fn route(app: &Arc<App>, request: Request) -> Result<Response, ApiError> {
                     .await?,
             )
         }
+        (Method::GET, "/api/usage/summary" | "/api/usage/list") => {
+            let sub = if path == "/api/usage/list" {
+                "list"
+            } else {
+                "summary"
+            };
+            let mut args = strings(&["usage", sub]);
+            for key in [
+                "agent",
+                "model",
+                "conversation",
+                "run",
+                "purpose",
+                "since_ms",
+                "until_ms",
+                "limit",
+            ] {
+                if let Some(val) = query.get(key).filter(|v| !v.is_empty()) {
+                    args.push(format!("--{}", key.replace('_', "-")));
+                    args.push(val.to_owned());
+                }
+            }
+            if query.get("missing_only") == Some("true") {
+                args.push("--missing-only".into());
+            }
+            ok(app.run(args).await?)
+        }
         (Method::GET, "/api/approvals") => {
             let viewer = ident_text(query.or("viewer", p))?;
             let id = query.get("id").filter(|i| !i.is_empty());

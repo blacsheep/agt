@@ -28,12 +28,21 @@ impl NativeRun<'_, '_> {
                     crate::CallRecord::new(self.record, None, json!({"input_task":input.task.id}));
                 audit.kind = "participation".into();
                 let mut audit = self.runtime.store.start_call(audit)?;
-                let result = crate::participation::decide(
-                    self.runtime.model,
-                    &self.agent,
-                    &decision_input,
-                    true,
+                let mut meta = crate::token_usage::UsageMeta::for_run(
+                    self.record,
+                    "native",
+                    "native",
+                    agt_core::UsagePurpose::Participation,
                 );
+                meta.run_call_id = Some(audit.id);
+                meta.task_id = Some(input.task.id.clone());
+                let mut recorder = crate::token_usage::UsageRecorder::new(
+                    &self.runtime.home,
+                    self.runtime.model,
+                    meta,
+                );
+                let result =
+                    crate::participation::decide(&mut recorder, &self.agent, &decision_input, true);
                 audit.finish(
                     match &result {
                         Ok(_) => crate::CallState::Succeeded,

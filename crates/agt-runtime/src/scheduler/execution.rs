@@ -29,7 +29,17 @@ pub(crate) fn execute(
         task: task.clone(),
         token: token.clone(),
     };
-    if engine.triage(home, &task, &mut scheduled_model)? {
+    let mut triage_recorder = crate::token_usage::UsageRecorder::new(
+        home,
+        &mut scheduled_model,
+        crate::token_usage::UsageMeta::for_task(
+            &admitted.binding.agent,
+            "native",
+            &task,
+            agt_core::UsagePurpose::Triage,
+        ),
+    );
+    if engine.triage(home, &task, &mut triage_recorder)? {
         task.defer_claim(ClaimDeferral::QueueTriage);
         store.update(&task, now_ms())?;
         return Ok(());
@@ -58,7 +68,23 @@ pub(crate) fn execute(
     } = admitted;
     if task.state == TaskState::Evaluating {
         let view = view.expect("a Native task decides");
-        return engine.evaluate(&mut store, &mut task, &mut scheduled_model, &view, &active);
+        let mut participation_recorder = crate::token_usage::UsageRecorder::new(
+            home,
+            &mut scheduled_model,
+            crate::token_usage::UsageMeta::for_task(
+                &binding.agent,
+                "native",
+                &task,
+                agt_core::UsagePurpose::Participation,
+            ),
+        );
+        return engine.evaluate(
+            &mut store,
+            &mut task,
+            &mut participation_recorder,
+            &view,
+            &active,
+        );
     }
     let depth = trigger.metadata["automated_depth"]
         .as_u64()
@@ -122,8 +148,24 @@ fn prepare_input(
     model: &mut dyn ModelClient,
     token: &CancellationToken,
 ) -> Result<Option<Prepared>> {
-    let Some(context) =
-        engine.prepare_context(home, store, task, &admitted.messaging.im, model, token)?
+    let mut compact_recorder = crate::token_usage::UsageRecorder::new(
+        home,
+        model,
+        crate::token_usage::UsageMeta::for_task(
+            &admitted.binding.agent,
+            "native",
+            task,
+            agt_core::UsagePurpose::Compaction,
+        ),
+    );
+    let Some(context) = engine.prepare_context(
+        home,
+        store,
+        task,
+        &admitted.messaging.im,
+        &mut compact_recorder,
+        token,
+    )?
     else {
         return Ok(None);
     };

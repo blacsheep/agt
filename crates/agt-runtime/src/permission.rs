@@ -90,7 +90,10 @@ impl PermissionLoop {
         store: &ApprovalStore,
         id: &str,
         context: Value,
+        mut usage_meta: crate::token_usage::UsageMeta,
     ) -> anyhow::Result<Box<dyn PermissionPolicy>> {
+        // Every review launch gets its own logical_id so policy reloads never clobber prior attempts.
+        usage_meta.logical_id = format!("model_review:{id}:{}", uuid::Uuid::new_v4().simple());
         store.native_policy(id, &self.config, self.reviewer_fingerprint())?;
         Ok(match self.config.mode {
             PermissionMode::Manual => Box::new(policy::Manual),
@@ -100,6 +103,7 @@ impl PermissionLoop {
                 self.reviewer.clone(),
                 &self.config,
                 context,
+                usage_meta,
             )),
         })
     }
@@ -123,6 +127,7 @@ impl PermissionLoop {
             call,
             tool,
             agent,
+            owner_engine,
             arguments: args,
             input,
         } = request;
@@ -153,7 +158,29 @@ impl PermissionLoop {
             )?;
         }
         let context = json!({"tool":tool,"arguments":args,"task":input});
-        let mut plugin = self.start_policy(&store, &item.id, context.clone())?;
+        let review_meta = crate::token_usage::UsageMeta {
+            logical_id: format!("model_review:{}", item.id),
+            unit_kind: "request",
+            agent_ref: agent.to_owned(),
+            principal: scope.principal.clone(),
+            owner_engine: owner_engine.to_owned(),
+            engine: "native".into(),
+            conversation_id: scope.conversation.clone(),
+            discussion_id: scope.task.as_ref().map(|t| t.discussion.clone()),
+            task_id: scope.task.as_ref().map(|t| t.id.clone()),
+            work_id: scope.task.as_ref().and_then(|t| t.work_id.clone()),
+            run_id: Some(scope.run_id.clone()),
+            root_run_id: scope
+                .root_run_id
+                .clone()
+                .or_else(|| Some(scope.run_id.clone())),
+            run_call_id: None,
+            approval_id: Some(item.id.clone()),
+            session_scope: None,
+            purpose: agt_core::UsagePurpose::ModelReview,
+        };
+        let mut plugin =
+            self.start_policy(&store, &item.id, context.clone(), review_meta.clone())?;
         let mut hinted = true;
         let mut checked = Instant::now();
         loop {
@@ -192,7 +219,8 @@ impl PermissionLoop {
                     || self.config.review_timeout_seconds != previous.review_timeout_seconds
                 {
                     plugin.cancel();
-                    plugin = self.start_policy(&store, &item.id, context.clone())?;
+                    plugin =
+                        self.start_policy(&store, &item.id, context.clone(), review_meta.clone())?;
                     hinted = true;
                     continue;
                 }
@@ -244,6 +272,7 @@ pub(crate) struct Request<'a> {
     pub tool: &'a str,
     /// The Agent definition making the call; "always allow" rules are kept per Agent.
     pub agent: &'a str,
+    pub owner_engine: &'a str,
     pub arguments: &'a Value,
     pub input: &'a str,
 }
@@ -292,6 +321,7 @@ mod tests {
             call: "call-1",
             tool: "framework_message_send",
             agent: "default/a",
+            owner_engine: "native",
             arguments: &Value::Null,
             input: "task",
         }
@@ -441,6 +471,7 @@ mod tests {
                     call: "call-1",
                     tool: "framework_message_send",
                     agent: "default/a",
+                    owner_engine: "native",
                     arguments: &json!({}),
                     input: "task",
                 },
